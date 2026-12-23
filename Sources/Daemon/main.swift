@@ -59,6 +59,7 @@ final class Daemon {
     let queue = DispatchQueue(label: "thermalguard.control")
     private let fans: FanHardware, sensors: TempSensors
     private let configURL: URL, markerURL: URL
+    private let dry: Bool
     private var config = FanConfig(), governor = Governor()
     private var holding = false, asleep = false
     private var written: [Double?]
@@ -67,8 +68,8 @@ final class Daemon {
     private var last = DispatchTime.now()
     private var timer: DispatchSourceTimer?
 
-    init(fans: FanHardware, sensors: TempSensors, stateDir: String) {
-        self.fans = fans; self.sensors = sensors
+    init(fans: FanHardware, sensors: TempSensors, stateDir: String, dry: Bool) {
+        self.fans = fans; self.sensors = sensors; self.dry = dry
         let dir = URL(fileURLWithPath: stateDir)
         configURL = dir.appendingPathComponent("config.json")
         markerURL = dir.appendingPathComponent("holding")
@@ -91,7 +92,9 @@ final class Daemon {
         let dt = min(10, Double(now.uptimeNanoseconds - last.uptimeNanoseconds) / 1e9)
         last = now
         guard !asleep else { return }
-        switch governor.step(temp: sensors.read()?.hottest, dt: dt, config: config) {
+        var current: Double?
+        if !holding, let l = fans.limits.first, let a = fans.actual(0) { current = max(0, min(100, (a - l.min) / (l.max - l.min) * 100)) }
+        switch governor.step(temp: sensors.read()?.hottest, dt: dt, config: config, current: current) {
         case .release: if holding { release() }
         case .hold(let pct): apply(pct)
         }
@@ -132,7 +135,7 @@ final class Daemon {
     }
 
     func willSleep() { queue.sync { asleep = true; if holding { release() } } }
-    func didWake() { queue.async { self.asleep = false; self.last = .now(); self.governor.reset(startPct: nil) } }
+    func didWake() { queue.async { self.asleep = false; self.last = .now(); self.governor.reset() } }
 
     func handle(_ r: Request) -> DaemonStatus {
         queue.sync {
@@ -140,19 +143,28 @@ final class Daemon {
             if r.cmd == "set", let c = r.config {
                 rejected = c.problem()
                 if rejected == nil {
-                    if !holding, c.mode == .curve, let l = fans.limits.first, let a = fans.actual(0) {
-                        // 从当前转速平滑接手，不突然掉速或猛冲。
-                        governor.reset(startPct: max(0, min(100, (a - l.min) / (l.max - l.min) * 100)))
-                    }
                     config = c; error = nil
                     if let d = try? JSONEncoder().encode(c) { try? d.write(to: configURL, options: .atomic) }
                     log("切换到 \(c.mode.rawValue) \(c.preset)")
                     step()
                 }
+            } else if r.cmd == "lowpower", let on = r.lowPower {
+                if !setLowPower(on) { rejected = "切换低功耗模式失败" }
             } else if r.cmd != "status" { rejected = "未知命令" }
-            return DaemonStatus(config: config, holding: holding, emergency: governor.emergency, controlTemp: governor.smoothed,
+            return DaemonStatus(config: config, holding: holding, emergency: governor.emergency, resting: governor.resting, limits: fans.limits, controlTemp: governor.smoothed,
                                 targetRPM: fans.limits.indices.map { fans.target($0) ?? 0 }, conflict: overrides.count >= 3, error: rejected ?? error)
         }
+    }
+
+    /// 就是“系统设置 → 电池”里的那个低功耗开关，命令固定，不接受任何外来参数。
+    private func setLowPower(_ on: Bool) -> Bool {
+        log("低功耗模式 \(on ? "开" : "关")")
+        if dry { return true }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); p.arguments = ["-a", "lowpowermode", on ? "1" : "0"]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit(); return p.terminationStatus == 0
     }
 
     func serve(path: String, allowed: uid_t) {
@@ -212,7 +224,7 @@ if dry { owner = getuid() } else {
     guard let s = try? String(contentsOfFile: stateDir + "/owner", encoding: .utf8), let u = UInt32(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { log("缺少 owner 文件"); exit(1) }
     owner = u
 }
-let daemon = Daemon(fans: dry ? DryFans(real.limits, fault: fault) : real, sensors: TempSensors(smc), stateDir: stateDir)
+let daemon = Daemon(fans: dry ? DryFans(real.limits, fault: fault) : real, sensors: TempSensors(smc), stateDir: stateDir, dry: dry)
 
 var signalSources: [DispatchSourceSignal] = []
 for s in [SIGTERM, SIGINT, SIGHUP] {

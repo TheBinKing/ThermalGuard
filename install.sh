@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ -d build/ThermalGuard.app ] || ./build.sh
 DEST=/Applications/ThermalGuard.app
-pkill -x ThermalGuard 2>/dev/null && sleep 1 || true
+pkill -x ThermalGuard 2>/dev/null || true
+for _ in $(seq 1 30); do pgrep -x ThermalGuard >/dev/null || break; sleep 0.2; done
 rm -rf "$DEST"
 cp -R build/ThermalGuard.app "$DEST"
 open "$DEST"

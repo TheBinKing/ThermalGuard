@@ -112,6 +112,8 @@ final class SMC {
 struct TempReading: Codable, Equatable {
     var cpuHot: Double
     var gpuHot: Double?
+    var battery: Double?
+    var ssd: Double?
     /// 控制用的热点温度：CPU 和 GPU 里最烫的一处。
     var hottest: Double { max(cpuHot, gpuHot ?? 0) }
 }
@@ -132,6 +134,6 @@ final class TempSensors {
     }
     func read() -> TempReading? {
         guard let c = hottest(cpuKeys) else { return nil }
-        return TempReading(cpuHot: c, gpuHot: hottest(gpuKeys))
+        return TempReading(cpuHot: c, gpuHot: hottest(gpuKeys), battery: hottest(["TB0T", "TB1T", "TB2T"]), ssd: hottest(["TH0a", "TH0b", "TH0x"]))
     }
 }

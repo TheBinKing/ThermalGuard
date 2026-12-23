@@ -1,117 +1,302 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
-struct HistoryPoint: Identifiable { let id: Date; let temp: Double }
+enum Policy: String, CaseIterable, Identifiable {
+    case none, whenHot, always
+    var id: String { rawValue }
+    var title: String { [.none: "不限制", .whenHot: "过热时降速", .always: "一直降速"][self]! }
+}
+enum MenuBarStyle: String, CaseIterable, Identifiable {
+    case temp = "温度", tempFan = "温度和转速", tempPower = "温度和功耗", icon = "只有图标"
+    var id: String { rawValue }
+}
+
+struct Advice: Identifiable {
+    enum Action { case install, slow(String), curve, none }
+    let id: String, text: String, button: String?, action: Action
+}
 
 @MainActor
 final class Monitor: ObservableObject {
-    @Published var temp: Double?
-    @Published var cpuHot: Double?
-    @Published var gpuHot: Double?
-    @Published var watts: Double?
-    @Published var rpm: [Double] = []
-    @Published var history: [HistoryPoint] = []
-    @Published var daemon: DaemonStatus?
-    @Published var sources: [HeatSource] = []
-    @Published var throttled: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "throttledPaths") ?? [])
-    @Published var iFanRunning = false
-    @Published var installed = false
-    @Published var busy = false
-    @Published var message: String?
-    var visible = false { didSet { if visible { refreshProcesses() } } }
+    // 数据每 2 秒变一次；界面没打开时不通知 SwiftUI，省掉无谓的重绘。
+    private(set) var temp: Double?
+    private(set) var reading: TempReading?
+    private(set) var watts: Double?
+    private(set) var rpm: [Double] = []
+    private(set) var limits: [FanLimits] = []
+    private(set) var daemon: DaemonStatus?
+    private(set) var apps: [AppLoad] = []
+    private(set) var events: [HeatEvent] = []
+    private(set) var now = Date()
+    private(set) var otherControls = false   // 风扇处于手动模式，但不是我们设的
+    private(set) var iFanRunning = false, installed = false, busy = false
+    private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private(set) var message: String?
+    let history: HistoryStore
     var onUpdate: (() -> Void)?
+
+    // 设置
+    private let store: UserDefaults
+    private(set) var policies: [String: Policy] = [:]
+    private(set) var hotLine: Double
+    private(set) var notify: Bool
+    private(set) var style: MenuBarStyle
+    private(set) var custom: [CurvePoint]
+    private var draft = FanConfig(mode: .curve)
 
     private let worker = DispatchQueue(label: "thermalguard.app", qos: .utility)
     private let socketPath = ProcessInfo.processInfo.environment["TG_SOCKET"] ?? Paths.socket
-    private var smooth = Governor()
-    private var lastTick = Date(), tickCount = 0
-    private var timer: Timer?
-    private var generation = 0   // 丢弃用户点击之前发出的旧状态
+    private let dataDir: URL?
+    private var smooth = Governor(), lastTick = Date(), tickCount = 0
+    private var timer: Timer?, generation = 0
+    private var viewers = 0
+    private var slowed: Set<String> = []          // 当前因为过热被临时降速的程序
+    private var culpritLoad: [String: Double] = [:]
+    private var pushAfterInstall = false
 
-    func start() {
-        let socketPath = self.socketPath
-        worker.async {
-            guard let smc = SMC() else { Task { @MainActor in self.message = "读不到温度传感器" }; return }
-            let sensors = TempSensors(smc)
-            let fans = Int(smc.number("FNum") ?? 0)
-            Task { @MainActor in
-                self.schedule(smc, sensors, fans, socketPath)
-            }
+    init(demo: Bool = false) {
+        // 演示和自检用单独的一份设置，不碰用户的。
+        if demo { UserDefaults.standard.removePersistentDomain(forName: "local.thermalguard.demo") }
+        store = demo ? UserDefaults(suiteName: "local.thermalguard.demo")! : .standard
+        dataDir = demo ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ThermalGuard")
+        if let d = dataDir { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        history = HistoryStore(file: dataDir?.appendingPathComponent("history.csv"))
+        hotLine = store.object(forKey: "hotLine") as? Double ?? 95
+        notify = store.bool(forKey: "notify")
+        style = MenuBarStyle(rawValue: store.string(forKey: "menuStyle") ?? "") ?? .temp
+        policies = (store.dictionary(forKey: "policies") as? [String: String] ?? [:]).compactMapValues(Policy.init)
+        custom = Preset.balanced.curve
+        if let d = store.data(forKey: "customCurve"), let c = try? JSONDecoder().decode([CurvePoint].self, from: d),
+           FanConfig(mode: .curve, preset: Preset.customID, curve: c).problem() == nil { custom = c }
+        if let f = dataDir?.appendingPathComponent("events.json"), let d = try? Data(contentsOf: f), let e = try? JSONDecoder().decode([HeatEvent].self, from: d) {
+            events = e
+            // 上次退出时还没结束的记录，结束时间已经无从知道，按开始时间收尾。
+            for i in events.indices where events[i].end == nil { events[i].end = events[i].start }
         }
     }
 
-    private func schedule(_ smc: SMC, _ sensors: TempSensors, _ fans: Int, _ socketPath: String) {
+    // MARK: 采样
+
+    var visible: Bool { viewers > 0 }
+    func appear() { viewers += 1; refreshApps(); objectWillChange.send() }
+    func disappear() { viewers = max(0, viewers - 1) }
+    private func publish() { if visible { objectWillChange.send() } }
+
+    func start() {
+        let path = socketPath
+        worker.async {
+            guard let smc = SMC() else { Task { @MainActor in self.message = "读不到温度传感器"; self.publish() }; return }
+            let sensors = TempSensors(smc), n = Int(smc.number("FNum") ?? 0)
+            let limits = (0..<n).map { FanLimits(min: smc.number("F\($0)Mn") ?? 0, max: smc.number("F\($0)Mx") ?? 0) }
+            Task { @MainActor in self.limits = limits; self.schedule(smc, sensors, n, path) }
+        }
+    }
+
+    private func schedule(_ smc: SMC, _ sensors: TempSensors, _ fans: Int, _ path: String) {
         let fire = { [weak self] in
             guard let self else { return }
             let gen = self.generation
             self.worker.async {
-                let t = sensors.read(), w = smc.number("PSTR")
-                let r = (0..<fans).map { smc.number("F\($0)Ac") ?? 0 }
-                let d = IPC.request(Request(cmd: "status"), socket: socketPath)
-                Task { @MainActor in self.apply(t, w, r, d, gen) }
+                let t = sensors.read(), w = smc.number("PSTR"), r = (0..<fans).map { smc.number("F\($0)Ac") ?? 0 }
+                let d = IPC.request(Request(cmd: "status"), socket: path)
+                let manual = (smc.number("F0Md") ?? smc.number("F0md")) == 1
+                Task { @MainActor in self.otherControls = manual && d?.holding != true; self.apply(t, w, r, d, gen) }
             }
         }
         fire()
         let t = Timer(timeInterval: 2, repeats: true) { _ in Task { @MainActor in fire() } }
-        t.tolerance = 0.3
-        RunLoop.main.add(t, forMode: .common); timer = t
-        refreshProcesses()
+        t.tolerance = 0.3; RunLoop.main.add(t, forMode: .common); timer = t
+        refreshApps()
     }
 
     private func apply(_ t: TempReading?, _ w: Double?, _ r: [Double], _ d: DaemonStatus?, _ gen: Int) {
-        let now = Date()
-        _ = smooth.step(temp: t?.hottest, dt: min(10, now.timeIntervalSince(lastTick)), config: FanConfig())
-        lastTick = now
-        temp = smooth.smoothed; cpuHot = t?.cpuHot; gpuHot = t?.gpuHot; watts = w; rpm = r
+        let time = Date(), dt = time.timeIntervalSince(lastTick)
+        if dt > 30 { smooth = Governor(); finishEvent(at: lastTick) }   // 睡眠醒来，旧状态作废
+        _ = smooth.step(temp: t?.hottest, dt: min(10, dt), config: FanConfig())
+        lastTick = time; now = time
+        temp = smooth.smoothed; reading = t; watts = w; rpm = r
         if gen == generation { daemon = d }
-        if let s = smooth.smoothed {
-            history.append(HistoryPoint(id: now, temp: s))
-            history.removeAll { now.timeIntervalSince($0.id) > 600 }
-        }
-        iFanRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.better365.iFanOffline").isEmpty
+        if let s = smooth.smoothed, let t { history.add(Sample(time: time, temp: s, peak: t.hottest, rpm: meanRPM, watts: w ?? 0)); track(s, t) }
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         installed = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/\(Paths.label).plist")
+        iFanRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.better365.iFanOffline").isEmpty
+        if pushAfterInstall, daemon != nil { pushAfterInstall = false; send(draft) }
         tickCount += 1
-        // 面板关着时少采样；有“保持降速”的程序时才每 30 秒补一次。
-        if (visible && tickCount % 2 == 0) || (!throttled.isEmpty && tickCount % 15 == 0) { refreshProcesses() }
-        onUpdate?()
+        // 看着界面或正在过热时 4 秒一次；否则只在有降速规则时 30 秒补一次。
+        if tickCount % 2 == 0, visible || hot { refreshApps() } else if !policies.isEmpty, tickCount % 15 == 0 { refreshApps() }
+        publish(); onUpdate?()
     }
 
-    func refreshProcesses() {
-        let paths = throttled
+    var meanRPM: Double { rpm.isEmpty ? 0 : rpm.reduce(0, +) / Double(rpm.count) }
+    /// 实际转速换算成百分比：0% = 最低转速，100% = 最高；停转时返回 nil。
+    var fanPct: Double? {
+        guard let l = limits.first, l.max > l.min, meanRPM > 100 else { return nil }
+        return max(0, min(100, (meanRPM - l.min) / (l.max - l.min) * 100))
+    }
+    func rpmAt(_ pct: Double) -> Double { limits.first.map { $0.min + ($0.max - $0.min) * pct / 100 } ?? 0 }
+
+    // MARK: 过热记录
+
+    var hot: Bool { events.last?.end == nil && !events.isEmpty }
+    private func track(_ s: Double, _ t: TempReading) {
+        if hot {
+            let i = events.count - 1
+            events[i].peak = max(events[i].peak, t.hottest); events[i].maxRPM = max(events[i].maxRPM, meanRPM); events[i].maxWatts = max(events[i].maxWatts, watts ?? 0)
+            if s < hotLine - 10 { finishEvent(at: now) }
+        } else if s >= hotLine {
+            events.append(HeatEvent(start: now, end: nil, peak: t.hottest, startRPM: meanRPM, maxRPM: meanRPM, maxWatts: watts ?? 0, culprits: []))
+            if events.count > 200 { events.removeFirst(events.count - 200) }
+            culpritLoad = [:]; refreshApps(); saveEvents()
+            if notify { alert(t.hottest) }
+        }
+    }
+    private func finishEvent(at: Date) {
+        guard hot else { return }
+        events[events.count - 1].end = at
+        saveEvents()
+        let back = apps.filter { slowed.contains($0.id) && policies[$0.id] != .always }.flatMap(\.pids)
+        slowed = []
+        worker.async { Processes.throttle(back, false) }
+    }
+    private func saveEvents() {
+        guard let f = dataDir?.appendingPathComponent("events.json"), let d = try? JSONEncoder().encode(events) else { return }
+        try? d.write(to: f, options: .atomic)
+    }
+    private func alert(_ t: Double) {
+        let c = UNMutableNotificationContent()
+        c.title = "电脑过热：\(Int(t))°C"
+        c.body = fanPct.map { $0 < 60 } ?? true ? "风扇现在 \(Int(meanRPM)) 转，还没全力转起来。" : "风扇已经在全力散热。"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "hot", content: c, trigger: nil))
+    }
+
+    // MARK: 发热程序
+
+    func refreshApps() {
         worker.async {
-            let all = Processes.sample()
-            for s in all where s.mine && paths.contains(s.path) { Processes.throttle(s.id, true) }
-            // 已降速的占用会变低，也要留在列表里，否则找不到“恢复”按钮。
-            let sorted = all.sorted { $0.cpu > $1.cpu }
-            let top = sorted.prefix(6) + sorted.dropFirst(6).filter { $0.mine && paths.contains($0.path) }.prefix(6)
-            Task { @MainActor in self.sources = Array(top) }
+            let all = Processes.sample().sorted { $0.cpu > $1.cpu }
+            Task { @MainActor in self.received(all) }
+        }
+    }
+    private func received(_ all: [AppLoad]) {
+        apps = all
+        if hot {
+            for a in all.prefix(8) where a.cpu > 10 { culpritLoad[a.name, default: 0] += a.cpu }
+            events[events.count - 1].culprits = culpritLoad.sorted { $0.value > $1.value }.prefix(3).map(\.key)
+        }
+        var pids: [pid_t] = []
+        for a in all where !a.system {
+            if policies[a.id] == .always { pids += a.pids }
+            else if policies[a.id] == .whenHot, hot { pids += a.pids; slowed.insert(a.id) }
+        }
+        if !pids.isEmpty { let targets = pids; worker.async { Processes.throttle(targets, true) } }
+        publish()
+    }
+    func policy(_ id: String) -> Policy { policies[id] ?? .none }
+    func setPolicy(_ id: String, _ p: Policy) {
+        let was = isSlowed(id)
+        policies[id] = p == .none ? nil : p
+        store.set(policies.mapValues(\.rawValue), forKey: "policies")
+        let on = p == .always || (p == .whenHot && hot)
+        if p == .whenHot, hot { slowed.insert(id) } else { slowed.remove(id) }
+        if on || was, let a = apps.first(where: { $0.id == id }) { let pids = a.pids; worker.async { Processes.throttle(pids, on) } }
+        objectWillChange.send()
+    }
+    func isSlowed(_ id: String) -> Bool { policies[id] == .always || slowed.contains(id) }
+
+    // MARK: 风扇
+
+    var config: FanConfig { daemon?.config ?? draft }
+    func setMode(_ m: FanMode) { change { $0.mode = m } }
+    func setPreset(_ id: String) {
+        let curve = Preset.all.first { $0.id == id }?.curve ?? custom
+        change { $0.preset = id; $0.curve = curve; $0.mode = .curve }
+    }
+    func setCustom(_ c: [CurvePoint]) {
+        guard FanConfig(mode: .curve, preset: Preset.customID, curve: c).problem() == nil else { return }
+        custom = c; store.set(try? JSONEncoder().encode(c), forKey: "customCurve")
+        change { $0.preset = Preset.customID; $0.curve = c; $0.mode = .curve }
+    }
+    private func change(_ f: (inout FanConfig) -> Void) {
+        var c = config; f(&c)
+        if daemon == nil { draft = c; objectWillChange.send() } else { send(c) }
+    }
+    private func send(_ c: FanConfig) {
+        daemon?.config = c; generation += 1; objectWillChange.send()
+        request(Request(cmd: "set", config: c))
+    }
+    func setLowPower(_ on: Bool) { generation += 1; request(Request(cmd: "lowpower", lowPower: on)) }
+    private func request(_ r: Request) {
+        let path = socketPath, gen = generation
+        worker.async {
+            let s = IPC.request(r, socket: path)
+            Task { @MainActor in if gen == self.generation { self.daemon = s; self.publish(); self.onUpdate?() } }
+        }
+    }
+    /// 界面版本比控制组件新，要重新安装一次才能用上新功能。
+    var outdated: Bool { installed && !busy && daemon == nil ? tickCount > 5 : (daemon.map { $0.version < DaemonStatus.current } ?? false) }
+
+    // MARK: 建议
+
+    var advice: [Advice] {
+        var out: [Advice] = []
+        if daemon == nil, !installed { 
+            let text = otherControls ? "风扇正被\(iFanRunning ? " iFan " : "别的程序")锁在固定转速。退出它，再装上控制组件，就能按温度自动调速。" : "风扇由系统控制，热起来才慢慢加速。装上控制组件，就能按温度提前加速。"
+            out.append(.init(id: "install", text: text, button: "安装…", action: .install))
+        }
+        else if outdated { out.append(.init(id: "update", text: "控制组件没有响应或版本较旧，请重新安装。", button: "重新安装…", action: .install)) }
+        if let d = daemon {
+            if let e = d.error { out.append(.init(id: "error", text: e, button: nil, action: .none)) }
+            if d.conflict { out.append(.init(id: "conflict", text: "有别的程序正在改风扇转速\(iFanRunning ? "，多半是 iFan，请退出它。" : "。")", button: nil, action: .none)) }
+            else if iFanRunning, d.config.mode != .auto { out.append(.init(id: "ifan", text: "iFan 也开着，两边会抢风扇，建议退出 iFan。", button: nil, action: .none)) }
+            if d.emergency { out.append(.init(id: "emergency", text: "芯片过热，已强制全速，降到 88°C 以下恢复。", button: nil, action: .none)) }
+            else if d.config.mode == .auto, hot { out.append(.init(id: "curve", text: "正在过热，系统自动加速偏慢。", button: "换成温控曲线", action: .curve)) }
+        }
+        let up = ProcessInfo.processInfo.systemUptime
+        if let a = apps.filter({ !$0.system && policies[$0.id] == nil && $0.cpuSeconds > 7200 && $0.cpuSeconds > up * 0.25 }).max(by: { $0.cpuSeconds < $1.cpuSeconds }) {
+            out.append(.init(id: "slow", text: "\(a.name) 累计用了 \(duration(a.cpuSeconds)) CPU，是长期发热源。", button: "给它降速", action: .slow(a.id)))
+        }
+        return out
+    }
+    func perform(_ a: Advice.Action) {
+        switch a {
+        case .install: helper("install")
+        case .slow(let id): setPolicy(id, .always)
+        case .curve: setMode(.curve)
+        case .none: break
         }
     }
 
-    func setThrottle(_ path: String, _ on: Bool) {
-        if on { throttled.insert(path) } else { throttled.remove(path) }
-        UserDefaults.standard.set(Array(throttled), forKey: "throttledPaths")
-        worker.async {
-            for p in Processes.sample() where p.mine && p.path == path { Processes.throttle(p.id, on) }
+    // MARK: 设置
+
+    func setHotLine(_ v: Double) { hotLine = v; store.set(v, forKey: "hotLine"); objectWillChange.send() }
+    func setStyle(_ s: MenuBarStyle) { style = s; store.set(s.rawValue, forKey: "menuStyle"); objectWillChange.send(); onUpdate?() }
+    func setNotify(_ on: Bool) {
+        guard on else { notify = false; store.set(false, forKey: "notify"); objectWillChange.send(); return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { ok, _ in
+            Task { @MainActor in
+                self.notify = ok; self.store.set(ok, forKey: "notify")
+                self.message = ok ? nil : "系统没有允许通知。可以在“系统设置 → 通知”里打开散热管家。"
+                self.objectWillChange.send()
+            }
         }
     }
+    func clearHistory() { history.clear(); events = []; saveEvents(); objectWillChange.send() }
+    func say(_ s: String?) { message = s; objectWillChange.send() }
 
-    func setFan(_ change: (inout FanConfig) -> Void) {
-        guard var d = daemon else { return }
-        change(&d.config)
-        daemon = d; generation += 1
-        let req = Request(cmd: "set", config: d.config), path = socketPath, gen = generation
-        worker.async {
-            let s = IPC.request(req, socket: path)
-            Task { @MainActor in if gen == self.generation { self.daemon = s; self.onUpdate?() } }
-        }
+    /// 退出前：存下最后一分钟，把降过速的程序都恢复。
+    func shutdown() {
+        history.flush()
+        let back = apps.filter { isSlowed($0.id) }.flatMap(\.pids)
+        finishEvent(at: now)
+        worker.sync { Processes.throttle(back, false) }
     }
 
     /// 弹出系统的管理员密码框，密码只交给 macOS，本程序看不到。
     func helper(_ action: String) {
-        guard let script = Bundle.main.path(forResource: "helper", ofType: "sh") else { message = "程序包不完整"; return }
-        busy = true; message = nil
-        let uid = String(getuid())
+        guard let script = Bundle.main.path(forResource: "helper", ofType: "sh") else { say("程序包不完整"); return }
+        busy = true; message = nil; objectWillChange.send()
+        let uid = String(getuid()), fresh = !installed
         DispatchQueue.global().async {
             let p = Process(), err = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -119,15 +304,39 @@ final class Monitor: ObservableObject {
                 "do shell script \"/bin/bash \" & quoted form of item 1 of a & \" \" & item 2 of a & \" \" & item 3 of a with administrator privileges with prompt (item 4 of a)",
                 "-e", "end run", script, action, uid, action == "install" ? "散热管家要安装风扇控制组件。" : "散热管家要卸载风扇控制组件。"]
             p.standardError = err; p.standardOutput = FileHandle.nullDevice
-            var text = ""
+            var text = "", ok = false
             if (try? p.run()) != nil {
                 text = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); p.waitUntilExit()
+                ok = p.terminationStatus == 0
             }
-            let ok = p.terminationStatus == 0
             Task { @MainActor in
-                self.busy = false
+                self.busy = false; self.tickCount = 0
+                if ok, action == "install", fresh { self.pushAfterInstall = true }   // 首次安装，直接用上界面里选好的模式
                 if !ok { self.message = text.contains("-128") ? "已取消" : "操作失败：\(text.trimmingCharacters(in: .whitespacesAndNewlines))" }
+                self.objectWillChange.send()
             }
         }
     }
+
+    // MARK: 截图演示
+
+    func seedDemo() {
+        var s: [Sample] = [], r = SystemRandomNumberGenerator()
+        let start = Date().addingTimeInterval(-7 * 86400 + 600)
+        for i in 0..<(7 * 1440 - 10) {
+            let t = start.addingTimeInterval(Double(i) * 60), h = Calendar.current.component(.hour, from: t)
+            if (2..<8).contains(h) { continue }
+            let burst = sin(Double(i) / 47) + sin(Double(i) / 13) > 1.5
+            let v = (burst ? 90 : 66) + 6 * sin(Double(i) / 90) + Double.random(in: -3...3, using: &r)
+            s.append(Sample(time: t, temp: v, peak: v + Double.random(in: 2...14, using: &r), rpm: max(0, (v - 55) * 95), watts: 18 + (v - 55) * 1.2))
+        }
+        history.seed(s)
+        events = [(-52.0, 95.0, 106.0, 1356.0, 2730.0, 85.0, ["终端", "照片分析"]), (-20.0, 41.0, 101.0, 1810.0, 3455.0, 71.0, ["Safari", "终端"]), (-1.2, 140.0, 110.0, 1350.0, 3731.0, 86.0, ["终端"])]
+            .map { HeatEvent(start: Date().addingTimeInterval($0.0 * 3600), end: Date().addingTimeInterval($0.0 * 3600 + $0.1), peak: $0.2, startRPM: $0.3, maxRPM: $0.4, maxWatts: $0.5, culprits: $0.6) }
+    }
+}
+
+func duration(_ s: Double) -> String {
+    if s >= 3600 { return String(format: s >= 36000 ? "%.0f 小时" : "%.1f 小时", s / 3600) }
+    return s >= 60 ? "\(Int(s / 60)) 分钟" : "\(Int(s)) 秒"
 }

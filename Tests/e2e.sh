@@ -21,6 +21,7 @@ P
   kill -9 $P; wait $P 2>/dev/null; ok "强杀后标记还在" "$(marker)" 有
   begin main; ok "重启后先交还" "$(grep -c '先交还风扇' "$T/$N/log")" 1
   ok "重启后恢复原模式" "$($D status $A | q '(d["config"]["mode"], d["holding"])')" "('curve', True)"
+  ok "低功耗请求能通过" "$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b"{\"cmd\":\"lowpower\",\"lowPower\":true}\n"); print(s.recv(9999).decode())' "$T/$N/s" | q 'd.get("error")')/$(grep -c '低功耗模式 开' "$T/$N/log")" "None/1"
   $D set auto $A >/dev/null; ok "切回自动即交还" "$($D status $A | q 'd["holding"]')/$(marker)" "False/无"
   $D set full $A >/dev/null; kill -TERM $P; wait $P; ok "正常停止会交还并清标记" "$?/$(marker)" "0/无"; }
 refuse(){ begin refuse --fault refuse; $D set full $A >/dev/null

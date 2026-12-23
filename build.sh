@@ -15,9 +15,12 @@ if [ -f $D/module.modulemap ] && [ -f $D/bridging.modulemap ]; then
 Y
   FLAGS+=(-vfsoverlay "$TMP/overlay.yaml" -Xcc -ivfsoverlay -Xcc "$TMP/overlay.yaml")
 fi
+if [ ! -f Resources/AppIcon.icns ]; then
+  swiftc "${FLAGS[@]}" Tools/icon.swift -o "$TMP/icon" && "$TMP/icon" "$TMP/AppIcon.iconset" && iconutil -c icns "$TMP/AppIcon.iconset" -o Resources/AppIcon.icns
+fi
 pids=()
 swiftc "${FLAGS[@]}" Sources/Shared/*.swift Sources/Daemon/main.swift -o "$TMP/thermalguardd" & pids+=($!)
-swiftc "${FLAGS[@]}" Sources/Shared/Model.swift Tests/main.swift -o "$TMP/tests" & pids+=($!)
+swiftc "${FLAGS[@]}" Sources/Shared/Model.swift Sources/Shared/History.swift Tests/main.swift -o "$TMP/tests" & pids+=($!)
 if ls Sources/App/*.swift >/dev/null 2>&1; then
   swiftc "${FLAGS[@]}" -parse-as-library Sources/Shared/*.swift Sources/App/*.swift -o "$TMP/ThermalGuard" & pids+=($!)
 fi
@@ -26,7 +29,7 @@ for p in "${pids[@]}"; do wait "$p"; done
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TMP/ThermalGuard" "$TMP/thermalguardd" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
-cp Resources/helper.sh "$APP/Contents/Resources/"
+cp Resources/helper.sh Resources/AppIcon.icns "$APP/Contents/Resources/"
 xattr -cr "$APP"
 codesign --force -s - "$APP/Contents/MacOS/thermalguardd"
 codesign --force -s - "$APP"

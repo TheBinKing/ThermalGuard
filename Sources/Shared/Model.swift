@@ -33,6 +33,7 @@ struct Preset: Identifiable {
     static let cool = Preset(id: "cool", name: "强冷", note: "跑重活时用，风声明显",
         curve: [.init(temp: 50, pct: 20), .init(temp: 65, pct: 45), .init(temp: 78, pct: 80), .init(temp: 85, pct: 100)])
     static let all = [quiet, balanced, cool]
+    static let customID = "custom"
 }
 
 func curvePercent(_ curve: [CurvePoint], at t: Double) -> Double {
@@ -43,6 +44,17 @@ func curvePercent(_ curve: [CurvePoint], at t: Double) -> Double {
         return a.pct + (b.pct - a.pct) * (t - a.temp) / (b.temp - a.temp)
     }
     return last.pct
+}
+
+let curveTempRange = 40.0...100.0
+/// 把第 i 个点限制在相邻两点之间，拖到哪里曲线都合法。
+func fitCurve(_ curve: [CurvePoint], _ i: Int) -> [CurvePoint] {
+    var c = curve
+    let last = c.count - 1
+    let lo = i == 0 ? curveTempRange.lowerBound : c[i - 1].temp + 2, hi = i == last ? 95 : c[i + 1].temp - 2
+    c[i].temp = max(lo, min(hi, c[i].temp.rounded()))
+    c[i].pct = i == last ? 100 : max(i == 0 ? 0 : c[i - 1].pct, min(c[i + 1].pct, c[i].pct.rounded()))
+    return c
 }
 
 struct FanLimits: Codable, Equatable { var min: Double; var max: Double }
@@ -58,20 +70,24 @@ struct Governor {
     static let maxMissedReads = 3
     // 热点会在一两秒内跳 20°C，直接跟着走风扇会忽快忽慢，所以升温快跟、降温慢放。
     static let riseTau = 4.0, fallTau = 25.0
-    static let risePerSec = 15.0, fallPerSec = 2.5   // 每秒最多变化的百分点
+    static let risePerSec = 25.0, fallPerSec = 2.5   // 每秒最多变化的百分点
+    // 曲线起点是 0% 时，凉透一分钟就交还系统，这样风扇能完全停转（手动模式最低只能到 1350 转）。
+    static let restAfter = 60.0, restMargin = 3.0
 
     private(set) var smoothed: Double?
     private(set) var emergency = false
     private(set) var pct: Double?
-    private var missed = 0
+    private(set) var resting = false
+    private var missed = 0, coolFor = 0.0
 
-    mutating func reset(startPct: Double?) { pct = startPct; missed = 0 }
+    mutating func reset() { pct = nil; missed = 0; resting = false; coolFor = 0 }
 
-    mutating func step(temp: Double?, dt: Double, config: FanConfig) -> FanDecision {
+    /// current：接管前风扇的实际百分比，用来平滑接手，不突然掉速或猛冲。
+    mutating func step(temp: Double?, dt: Double, config: FanConfig, current: Double? = nil) -> FanDecision {
         guard let temp else {
             missed += 1
-            if missed >= Self.maxMissedReads { pct = nil; smoothed = nil; emergency = false; return .release }
-            if config.mode == .auto { return .release }
+            if missed >= Self.maxMissedReads { reset(); smoothed = nil; emergency = false; return .release }
+            if config.mode == .auto || resting { return .release }
             return pct.map { .hold(pct: $0) } ?? .release
         }
         missed = 0
@@ -83,12 +99,18 @@ struct Governor {
         if t >= Self.emergencyOn { emergency = true } else if t < Self.emergencyOff { emergency = false }
 
         switch config.mode {
-        case .auto: pct = nil; return .release
-        case .full: pct = 100
+        case .auto: reset(); return .release
+        case .full: resting = false; coolFor = 0; pct = 100
         case .curve:
-            if emergency { pct = 100; break }
+            if emergency { resting = false; coolFor = 0; pct = 100; break }
+            let start = config.curve[0]
+            if start.pct == 0 {
+                if t >= start.temp { resting = false; coolFor = 0 }
+                else if t < start.temp - Self.restMargin, resting || pct == 0 { coolFor += dt }
+                if resting || coolFor >= Self.restAfter { resting = true; pct = nil; return .release }
+            } else { resting = false; coolFor = 0 }
             let want = curvePercent(config.curve, at: t)
-            let now = pct ?? want
+            let now = pct ?? current ?? want
             pct = want > now ? min(want, now + Self.risePerSec * dt) : max(want, now - Self.fallPerSec * dt)
         }
         return .hold(pct: pct!)
@@ -96,17 +118,20 @@ struct Governor {
 }
 
 struct DaemonStatus: Codable {
-    var version = 1
+    static let current = 2
+    var version = DaemonStatus.current
     var config: FanConfig
     var holding: Bool        // 当前是否由本程序控制风扇
     var emergency: Bool
+    var resting: Bool        // 够凉，暂时交给系统，风扇可以停转
+    var limits: [FanLimits]
     var controlTemp: Double?
     var targetRPM: [Double]
     var conflict: Bool       // 有别的程序在改风扇
     var error: String?
 }
 
-struct Request: Codable { var cmd: String; var config: FanConfig? }
+struct Request: Codable { var cmd: String; var config: FanConfig?; var lowPower: Bool? }
 
 enum Paths {
     static let label = "local.thermalguard.daemon"

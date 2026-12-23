@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             src.resume(); signals.append(src)
         }
         monitor = Monitor()
+        NSApp.appearance = monitor.look.appearance
         NSApp.mainMenu = menu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self; item.button?.action = #selector(toggle)
@@ -74,12 +75,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     func popoverWillShow(_ n: Notification) { monitor.appear() }
     func popoverDidClose(_ n: Notification) { monitor.disappear() }
 
+    @objc private func openTab(_ i: NSMenuItem) { nav.tab = Tab.allCases[i.tag]; showWindow() }
+
     // 主窗口开着时显示 Dock 图标，关掉就只留菜单栏。
     @objc func showWindow() {
         popover.performClose(nil)
         if window == nil {
             let w = Self.makeWindow(monitor, nav)
-            w.delegate = self; w.isReleasedWhenClosed = false; w.center(); w.setFrameAutosaveName("main")
+            w.delegate = self; w.isReleasedWhenClosed = false; w.center(); w.setFrameAutosaveName("main3")
             window = w; monitor.appear()
         }
         NSApp.setActivationPolicy(.regular)
@@ -89,10 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     static func makeWindow(_ m: Monitor, _ nav: Nav, _ type: NSWindow.Type = NSWindow.self) -> NSWindow {
         let host = NSHostingController(rootView: MainView(m: m, nav: nav))
-        host.sceneBridgingOptions = [.toolbars]; host.sizingOptions = .minSize
+        host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = .minSize
         let w = type.init(contentViewController: host)
-        w.title = "散热管家"; w.styleMask = [.titled, .closable, .miniaturizable, .resizable]; w.toolbarStyle = .unified
-        w.setContentSize(NSSize(width: 980, height: 680))
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]; w.toolbarStyle = .unified
+        w.title = nav.tab.rawValue; w.titlebarAppearsTransparent = true; w.titlebarSeparatorStyle = .none
+        w.setContentSize(NSSize(width: 1120, height: 760))
         return w
     }
 
@@ -104,49 +108,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             i.submenu = sub; main.addItem(i)
         }
         add("散热管家", [("隐藏散热管家", #selector(NSApplication.hide(_:)), "h"), ("-", nil, ""), ("退出散热管家", #selector(NSApplication.terminate(_:)), "q")])
+        let view = NSMenuItem(), sub = NSMenu(title: "显示")
+        for (i, t) in Tab.allCases.enumerated() {
+            let m = sub.addItem(withTitle: t.rawValue, action: #selector(openTab(_:)), keyEquivalent: t == .settings ? "," : "\(i + 1)"); m.tag = i; m.target = self
+        }
+        sub.addItem(.separator())
+        let side = sub.addItem(withTitle: "显示或隐藏侧栏", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s"); side.keyEquivalentModifierMask = [.command, .control]
+        view.submenu = sub; main.addItem(view)
         add("窗口", [("打开主窗口", #selector(showWindow), "0"), ("最小化", #selector(NSWindow.performMiniaturize(_:)), "m"), ("关闭", #selector(NSWindow.performClose(_:)), "w")])
         return main
     }
 }
 
 /// 截图和自检用：不抢前台，但按前台窗口的样子显示和响应鼠标。
-private final class FrontWindow: NSWindow { override var isKeyWindow: Bool { true } }
+private final class FrontWindow: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
 
 /// 开发用：把每一页渲染成图片检查排版。历史用演示数据，不读写真实记录。
 @MainActor
 enum Snapshot {
     static func run(to dir: String, dark: Bool) {
+        // 让控件按“前台程序”的样子画，不用真的抢用户的焦点。
+        let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
+        class_replaceMethod(NSApplication.self, #selector(getter: NSApplication.isActive), imp_implementationWithBlock(yes), "B@:")
         let m = Monitor(demo: true); m.seedDemo(); m.appear(); m.start()
         var windows: [(String, NSWindow)] = []
         for (i, t) in Tab.allCases.enumerated() {
             let nav = Nav(); nav.tab = t
-            windows.append((["overview", "curve", "apps", "history", "settings"][i], AppDelegate.makeWindow(m, nav, FrontWindow.self)))
+            windows.append((["overview", "apps", "history", "curve", "settings"][i], AppDelegate.makeWindow(m, nav, FrontWindow.self)))
         }
-        let panel = NSWindow(contentViewController: NSHostingController(rootView: PanelView(m: m).background(Color(nsColor: .windowBackgroundColor))))
+        let panel = NSWindow(contentViewController: NSHostingController(rootView: PanelView(m: m).background(Ink.stageTop)))
         panel.styleMask = .borderless; windows.append(("panel", panel))
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (_, w) in windows { w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.setFrameOrigin(NSPoint(x: -6000, y: 200)); w.orderBack(nil) }
         // 自检：在曲线页模拟把第 2 个点从 72°/20% 拖到约 78°/49%。
         // 有标题栏的窗口不在前台时，系统只放行按钮点击、不放行拖动，所以这里用无边框窗口。
         func drag(_ m: Monitor) {
-            let nav = Nav(); nav.tab = .curve
-            let host = NSHostingController(rootView: MainView(m: m, nav: nav)); host.sceneBridgingOptions = []; host.sizingOptions = []
-            let w = FrontWindow(contentViewController: host); w.styleMask = .borderless; w.setContentSize(NSSize(width: 980, height: 680))
-            w.setFrameOrigin(NSPoint(x: -6000, y: 200)); w.orderBack(nil); RunLoop.main.run(until: Date().addingTimeInterval(1))
-            func send(_ t: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
-                let h = w.frame.height
-                if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: h - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+            let host = NSHostingController(rootView: CurvePage(m: m)); host.sizingOptions = []
+            let w = FrontWindow(contentViewController: host); w.styleMask = .borderless; w.setContentSize(NSSize(width: 900, height: 700))
+            w.setFrameOrigin(NSPoint(x: -6000, y: 200)); w.orderBack(nil); RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            let p = CurveEditor.lastPlot
+            func at(_ t: CGFloat, _ pct: CGFloat) -> CGPoint { .init(x: p.minX + p.width * (t - 40) / 60, y: p.maxY - p.height * pct / 100) }
+            let a = at(72, 20), b = at(78, 49)
+            func send(_ t: NSEvent.EventType, _ q: CGPoint) {
+                if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: q.x, y: w.frame.height - q.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
             }
             print("拖动前", m.config.preset, m.config.curve.map { "\(Int($0.temp))/\(Int($0.pct))" })
-            send(.leftMouseDown, 342, 455)
-            for i in 1...10 { let f = CGFloat(i) / 10; DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(i)) { send(.leftMouseDragged, 342 + 58 * f, 455 - 127 * f) } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { send(.leftMouseUp, 400, 328) }
+            send(.leftMouseDown, a)
+            for i in 1...10 { let f = CGFloat(i) / 10; DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(i)) { send(.leftMouseDragged, .init(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { send(.leftMouseUp, b) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
                 print("拖动后", m.config.preset, m.config.curve.map { "\(Int($0.temp))/\(Int($0.pct))" }); m.shutdown(); exit(0)
             }
         }
+        if CommandLine.arguments.contains("--small") { for (n, w) in windows where n != "panel" { w.setContentSize(NSSize(width: 1020, height: 752)) } }
         let wait = Double(ProcessInfo.processInfo.environment["TG_SNAPSHOT_DELAY"] ?? "") ?? 12
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             for (name, w) in windows {
+                NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: w)
                 if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) {
                     try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name)\(dark ? "-dark" : "").png"))
                 } else { print("截图失败 \(name)") }

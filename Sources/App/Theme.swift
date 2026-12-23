@@ -1,88 +1,69 @@
 import SwiftUI
 
-func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
-    func c(_ v: UInt32) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
+func adaptive(_ light: UInt32, _ dark: UInt32, _ alpha: CGFloat = 1) -> Color {
+    func c(_ v: UInt32) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: alpha) }
     return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light) })
 }
 
-/// 全程序统一：温度是橙色，风扇是蓝色，过热是红色。
+/// 全程序统一：温度走绿→琥珀→红的渐变，风扇是蓝色，其余一律中性灰。
 enum Ink {
-    static let heat = adaptive(0xF47230, 0xE76624)
-    static let fan = adaptive(0x257DE0, 0x338CED)
-    static let critical = adaptive(0xDC3C3D, 0xDC3C3D)
-    static let good = adaptive(0x0AAC23, 0x0AAC23)
-    static let warning = adaptive(0xFBB315, 0xFBB315)
-    static let grid = Color.primary.opacity(0.10)
-    static let line = Color.primary.opacity(0.22)
-    static let faint = Color.primary.opacity(0.05)
-    /// 越热越浓的单色色阶；过热线以上换成红色。
-    static func level(_ t: Double, hot: Double = 95) -> Color {
-        t >= hot ? critical : heat.opacity(max(0.08, min(1, (t - 38) / 52)))
+    static let fan = adaptive(0x1F7AE6, 0x4DA3FF)
+    static let critical = adaptive(0xD93030, 0xFF4545)
+    static let warning = adaptive(0xE08A00, 0xFFB23E)
+    static let good = adaptive(0x12A584, 0x35C9A5)
+    static let heat = adaptive(0xE85D1F, 0xFF7A3C)
+
+    static let stageTop = adaptive(0xFBFBFC, 0x1D2027), stageBottom = adaptive(0xF1F2F5, 0x15171C)
+    static let hair = Color.primary.opacity(0.09)      // 分区细线
+    static let grid = Color.primary.opacity(0.07)
+    static let well = Color.primary.opacity(0.06)      // 凹槽底色
+    static let wellStrong = Color.primary.opacity(0.13)
+
+    private static let stops: [(t: Double, light: UInt32, dark: UInt32)] = [
+        (45, 0x12A584, 0x35C9A5), (62, 0x6BA63A, 0x9ACB5C), (76, 0xE08A00, 0xFFB23E), (88, 0xE85D1F, 0xFF7A3C), (97, 0xD93030, 0xFF4545),
+    ]
+    static func temp(_ t: Double) -> Color {
+        guard let f = stops.first, let l = stops.last, t.isFinite else { return .secondary }
+        if t <= f.t { return adaptive(f.light, f.dark) }
+        if t >= l.t { return adaptive(l.light, l.dark) }
+        for (a, b) in zip(stops, stops.dropFirst()) where t <= b.t {
+            let k = (t - a.t) / (b.t - a.t)
+            return adaptive(mix(a.light, b.light, k), mix(a.dark, b.dark, k))
+        }
+        return adaptive(l.light, l.dark)
+    }
+    private static func mix(_ a: UInt32, _ b: UInt32, _ k: Double) -> UInt32 {
+        [16, 8, 0].reduce(UInt32(0)) { r, s in
+            let x = Double(a >> UInt32(s) & 255), y = Double(b >> UInt32(s) & 255)
+            return r | UInt32((x + (y - x) * k).rounded()) << UInt32(s)
+        }
+    }
+    /// 与温度刻度对齐的竖向渐变：线走到哪个高度，就是那个温度的颜色。
+    static func tempGradient(_ lo: Double, _ hi: Double, opacity: (Double) -> Double = { _ in 1 }) -> LinearGradient {
+        let g = (0...12).map { i -> Gradient.Stop in let k = Double(i) / 12, t = lo + (hi - lo) * k; return .init(color: temp(t).opacity(opacity(k)), location: k) }
+        return LinearGradient(stops: g, startPoint: .bottom, endPoint: .top)
     }
 }
 
 struct HeatLevel {
-    let word: String, icon: String, color: Color
+    let word: String, icon: String
     init(_ t: Double) {
         switch t {
-        case ..<70: (word, icon, color) = ("正常", "checkmark.circle.fill", Ink.good)
-        case ..<85: (word, icon, color) = ("偏热", "thermometer.medium", Ink.warning)
-        case ..<95: (word, icon, color) = ("很热", "thermometer.high", Ink.heat)
-        default: (word, icon, color) = ("过热", "exclamationmark.triangle.fill", Ink.critical)
+        case ..<70: (word, icon) = ("正常", "thermometer.low")
+        case ..<85: (word, icon) = ("偏热", "thermometer.medium")
+        case ..<95: (word, icon) = ("很热", "thermometer.high")
+        default: (word, icon) = ("过热", "exclamationmark.triangle.fill")
         }
     }
 }
 
-struct Note: View {
-    let text: String
-    init(_ t: String) { text = t }
-    var body: some View { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+extension Font {
+    /// 数字统一用圆体等宽，读数跳动时不抖。
+    static func figure(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: size, weight: weight, design: .rounded).monospacedDigit() }
 }
 
-struct AdviceRow: View {
-    @ObservedObject var m: Monitor
-    let a: Advice
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "lightbulb.fill").foregroundStyle(Ink.warning)
-            Text(a.text).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if let b = a.button { Button(b) { m.perform(a.action) }.controlSize(.small).disabled(m.busy) }
-        }.font(.callout)
-    }
-}
-
-/// 风扇控制，弹窗和主窗口共用。
-struct FanControl: View {
-    @ObservedObject var m: Monitor
-    var body: some View {
-        let c = m.config
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("风扇模式", selection: Binding(get: { c.mode }, set: { m.setMode($0) })) {
-                Text("系统自动").tag(FanMode.auto); Text("温控曲线").tag(FanMode.curve); Text("全速").tag(FanMode.full)
-            }.pickerStyle(.segmented).labelsHidden()
-            if c.mode == .curve {
-                Picker("曲线", selection: Binding(get: { c.preset }, set: { m.setPreset($0) })) {
-                    ForEach(Preset.all) { Text($0.name).tag($0.id) }
-                    Text("自定义").tag(Preset.customID)
-                }.pickerStyle(.segmented).labelsHidden()
-            }
-            Note(status(c))
-        }.disabled(m.daemon == nil)
-    }
-    private func status(_ c: FanConfig) -> String {
-        guard let d = m.daemon else { return m.busy ? "正在处理，请在系统弹窗里输入密码…" : "装上控制组件后可用。" }
-        switch c.mode {
-        case .auto: return "由 macOS 自己决定，一般要热起来才加速。"
-        case .full: return "一直最高转速，风声明显。"
-        case .curve:
-            if d.resting { return "现在够凉，已交给系统，风扇可以停转；热起来会自动接管。" }
-            return Preset.all.first { $0.id == c.preset }?.note ?? "按你自己调的曲线走。"
-        }
-    }
-}
-
-struct AppIcon: View {
-    let path: String, size: CGFloat
-    var body: some View { Image(nsImage: Processes.icon(path)).resizable().frame(width: size, height: size).accessibilityHidden(true) }
+enum Look: String, CaseIterable, Identifiable {
+    case dark = "深色", light = "浅色", system = "跟随系统"
+    var id: String { rawValue }
+    var appearance: NSAppearance? { self == .system ? nil : NSAppearance(named: self == .dark ? .darkAqua : .aqua) }
 }

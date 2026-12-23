@@ -29,6 +29,10 @@ final class Monitor: ObservableObject {
     private(set) var apps: [AppLoad] = []
     private(set) var events: [HeatEvent] = []
     private(set) var now = Date()
+    /// 最近几分钟的细读数，画小条图用。
+    struct Trail { var cpu: Double, gpu: Double, ssd: Double, battery: Double, watts: Double, rpm: Double }
+    private(set) var trail: [Trail] = []
+    private(set) var look: Look
     private(set) var otherControls = false   // 风扇处于手动模式，但不是我们设的
     private(set) var iFanRunning = false, installed = false, busy = false
     private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -65,6 +69,7 @@ final class Monitor: ObservableObject {
         hotLine = store.object(forKey: "hotLine") as? Double ?? 95
         notify = store.bool(forKey: "notify")
         style = MenuBarStyle(rawValue: store.string(forKey: "menuStyle") ?? "") ?? .temp
+        look = Look(rawValue: store.string(forKey: "look") ?? "") ?? .dark
         policies = (store.dictionary(forKey: "policies") as? [String: String] ?? [:]).compactMapValues(Policy.init)
         custom = Preset.balanced.curve
         if let d = store.data(forKey: "customCurve"), let c = try? JSONDecoder().decode([CurvePoint].self, from: d),
@@ -118,6 +123,7 @@ final class Monitor: ObservableObject {
         temp = smooth.smoothed; reading = t; watts = w; rpm = r
         if gen == generation { daemon = d }
         if let s = smooth.smoothed, let t { history.add(Sample(time: time, temp: s, peak: t.hottest, rpm: meanRPM, watts: w ?? 0)); track(s, t) }
+        if let t { trail.append(Trail(cpu: t.cpuHot, gpu: t.gpuHot ?? 0, ssd: t.ssd ?? 0, battery: t.battery ?? 0, watts: w ?? 0, rpm: meanRPM)); if trail.count > 120 { trail.removeFirst(trail.count - 120) } }
         lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         installed = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/\(Paths.label).plist")
         iFanRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.better365.iFanOffline").isEmpty
@@ -270,6 +276,7 @@ final class Monitor: ObservableObject {
     // MARK: 设置
 
     func setHotLine(_ v: Double) { hotLine = v; store.set(v, forKey: "hotLine"); objectWillChange.send() }
+    func setLook(_ l: Look) { look = l; store.set(l.rawValue, forKey: "look"); NSApp.appearance = l.appearance; objectWillChange.send() }
     func setStyle(_ s: MenuBarStyle) { style = s; store.set(s.rawValue, forKey: "menuStyle"); objectWillChange.send(); onUpdate?() }
     func setNotify(_ on: Bool) {
         guard on else { notify = false; store.set(false, forKey: "notify"); objectWillChange.send(); return }
@@ -331,6 +338,7 @@ final class Monitor: ObservableObject {
             s.append(Sample(time: t, temp: v, peak: v + Double.random(in: 2...14, using: &r), rpm: max(0, (v - 55) * 95), watts: 18 + (v - 55) * 1.2))
         }
         history.seed(s)
+        trail = (0..<60).map { i in let v = 64 + 9 * sin(Double(i) / 7) + Double.random(in: -3...3, using: &r); return Trail(cpu: v, gpu: v - 7, ssd: 36 + Double(i) / 30, battery: 31, watts: 20 + (v - 55) * 1.1, rpm: max(0, (v - 50) * 95)) }
         events = [(-52.0, 95.0, 106.0, 1356.0, 2730.0, 85.0, ["终端", "照片分析"]), (-20.0, 41.0, 101.0, 1810.0, 3455.0, 71.0, ["Safari", "终端"]), (-1.2, 140.0, 110.0, 1350.0, 3731.0, 86.0, ["终端"])]
             .map { HeatEvent(start: Date().addingTimeInterval($0.0 * 3600), end: Date().addingTimeInterval($0.0 * 3600 + $0.1), peak: $0.2, startRPM: $0.3, maxRPM: $0.4, maxWatts: $0.5, culprits: $0.6) }
     }

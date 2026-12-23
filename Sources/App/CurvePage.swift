@@ -6,41 +6,50 @@ struct CurvePage: View {
     private var curve: [CurvePoint] { edit ?? m.config.curve }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("拖动圆点调整曲线").font(.headline)
-                Note(sentence)
-                CurveEditor(curve: curve, live: live, rpm: { m.rpmAt($0) }, change: { edit = $0 }, commit: { m.setCustom($0); edit = nil }).frame(maxHeight: .infinity)
-                Distribution(data: m.history.distribution(now: m.now), hot: m.hotLine).frame(height: 78)
-            }.padding(20)
-            Divider()
-            VStack(alignment: .leading, spacing: 14) {
-                Text("选一条曲线").font(.headline)
-                ForEach(Preset.all) { preset($0.id, $0.name, $0.note, $0.curve) }
-                preset(Preset.customID, "自定义", "你自己调的", m.custom)
-                Divider()
-                Text("精确调整").font(.headline)
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
-                    ForEach(curve.indices, id: \.self) { i in
-                        GridRow {
-                            Text(["起点", "第 2 点", "第 3 点", "全速点"][min(i, 3)]).foregroundStyle(.secondary)
-                            Stepper(value: bind(i, \.temp), step: 1) { Text("\(Int(curve[i].temp))°C").frame(width: 42, alignment: .trailing) }
-                            Stepper(value: bind(i, \.pct), step: 5) { Text("\(Int(curve[i].pct))%").frame(width: 42, alignment: .trailing) }.disabled(i == curve.count - 1)
-                        }
-                    }
-                }
-                Note("最后一个点固定全速，最晚 95°C。0% 是最低转速 \(Int(m.rpmAt(0))) 转；曲线从 0% 起步时，凉下来一分钟后会交还系统，风扇可以停转。")
-                Spacer(minLength: 0)
-                if m.daemon == nil { Note("还没装控制组件，这里的选择会在安装后生效。") }
-            }.padding(20).frame(width: 316)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(Preset.all) { preset($0.id, $0.name, $0.note, $0.curve); Hair(vertical: true) }
+                preset(Preset.customID, "自定义", "拖动圆点就会存到这里", m.custom)
+            }.frame(height: 82)
+            Hair()
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    CurveEditor(curve: curve, live: m.temp, rpm: { m.rpmAt($0) }, change: { edit = $0 }, commit: { m.setCustom($0); edit = nil }).frame(maxHeight: .infinity)
+                    Distribution(data: m.history.distribution(now: m.now)).frame(height: 84)
+                }.padding(20)
+                Hair(vertical: true)
+                side.padding(20).frame(width: 248)
+            }
         }
     }
-    private var live: (temp: Double, pct: Double?)? { m.temp.map { ($0, m.fanPct) } }
-    private var sentence: String {
-        guard let t = m.temp else { return "正在读取温度…" }
-        let p = curvePercent(curve, at: t)
-        let now = m.fanPct == nil ? "停转" : "\(Int(m.meanRPM)) 转"
-        return "现在 \(Int(t.rounded()))°C，这条曲线会给到 \(Int(p.rounded()))%（约 \(Int(m.rpmAt(p) / 10) * 10) 转）。风扇实际 \(now)。"
+
+    private var side: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Heading("此刻", "waveform.path.ecg")
+            let t = m.temp ?? 0, p = curvePercent(curve, at: t)
+            VStack(spacing: 9) {
+                line("芯片温度", "\(Int(t.rounded()))°C", Ink.temp(t))
+                line("曲线要求", "\(Int(p.rounded()))%　\(Int(m.rpmAt(p) / 10) * 10) 转", Ink.fan)
+                line("实际转速", m.fanPct == nil ? "停转" : "\(Int(m.meanRPM.rounded())) 转", .primary)
+            }
+            Hair()
+            Heading("精确调整", "slider.horizontal.3")
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
+                ForEach(curve.indices, id: \.self) { i in
+                    GridRow {
+                        Text(["起点", "第 2 点", "第 3 点", "全速点"][min(i, 3)]).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Stepper(value: bind(i, \.temp), step: 1) { Text("\(Int(curve[i].temp))°").font(.figure(13)).frame(width: 34, alignment: .trailing) }
+                        Stepper(value: bind(i, \.pct), step: 5) { Text("\(Int(curve[i].pct))%").font(.figure(13)).frame(width: 38, alignment: .trailing) }.disabled(i == curve.count - 1)
+                    }
+                }
+            }
+            Note("0% 是最低转速 \(Int(m.rpmAt(0))) 转。从 0% 起步的曲线，凉下来一分钟后交还系统，风扇可以停转。最后一点固定全速，最晚 95°C。")
+            Spacer(minLength: 0)
+            if m.daemon == nil { Note("还没装控制组件，这里的选择会在安装后生效。") }
+        }
+    }
+    private func line(_ n: String, _ v: String, _ c: Color) -> some View {
+        HStack { Text(n).font(.system(size: 12)).foregroundStyle(.secondary); Spacer(); Text(v).font(.figure(13, .semibold)).foregroundStyle(c) }
     }
     private func bind(_ i: Int, _ k: WritableKeyPath<CurvePoint, Double>) -> Binding<Double> {
         Binding(get: { curve[i][keyPath: k] }, set: { v in var c = curve; c[i][keyPath: k] = v; m.setCustom(fitCurve(c, i)) })
@@ -49,11 +58,17 @@ struct CurvePage: View {
         let on = m.config.preset == id && m.config.mode == .curve
         return Button { m.setPreset(id) } label: {
             HStack(spacing: 12) {
-                CurveShape(curve: c).stroke(on ? Ink.fan : Color.secondary, style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round)).frame(width: 46, height: 24)
-                VStack(alignment: .leading, spacing: 1) { Text(name).fontWeight(on ? .semibold : .regular); Note(note) }
+                ZStack {
+                    CurveArea(curve: c).fill(LinearGradient(colors: [Ink.fan.opacity(on ? 0.35 : 0.10), .clear], startPoint: .top, endPoint: .bottom))
+                    CurveShape(curve: c).stroke(on ? Ink.fan : Color.secondary.opacity(0.7), style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                }.frame(width: 52, height: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(on ? Ink.fan : Color.primary)
+                    Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                }
                 Spacer(minLength: 0)
-                if on { Image(systemName: "checkmark").foregroundStyle(Ink.fan) }
-            }.contentShape(Rectangle())
+            }.padding(.horizontal, 16).frame(maxWidth: .infinity, maxHeight: .infinity).background(on ? Ink.fan.opacity(0.09) : .clear, ignoresSafeAreaEdges: [])
+            .overlay(alignment: .bottom) { if on { Rectangle().fill(Ink.fan).frame(height: 2) } }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -72,27 +87,36 @@ struct CurveShape: Shape {
     }
 }
 
+struct CurveArea: Shape {
+    let curve: [CurvePoint]
+    func path(in r: CGRect) -> Path { var p = CurveShape(curve: curve).path(in: r); p.addLine(to: .init(x: r.maxX, y: r.maxY)); p.addLine(to: .init(x: r.minX, y: r.maxY)); p.closeSubpath(); return p }
+}
+
 struct CurveEditor: View {
-    let curve: [CurvePoint], live: (temp: Double, pct: Double?)?
+    let curve: [CurvePoint], live: Double?
     let rpm: (Double) -> Double
     let change: ([CurvePoint]) -> Void, commit: ([CurvePoint]) -> Void
     @State private var active: Int?
     @State private var dragging = false
-    private let left: CGFloat = 40, right: CGFloat = 52, top: CGFloat = 30, bottom: CGFloat = 28
+    /// 自检用：最近一次画图区在窗口里的位置。
+    static var lastPlot = CGRect.zero
+    static let left: CGFloat = 44, right: CGFloat = 48
+    private let top: CGFloat = 30, bottom: CGFloat = 34
 
     var body: some View {
         GeometryReader { g in
-            let plot = CGRect(x: left, y: top, width: g.size.width - left - right, height: g.size.height - top - bottom)
+            let plot = CGRect(x: Self.left, y: top, width: g.size.width - Self.left - Self.right, height: g.size.height - top - bottom)
+            let _ = Self.lastPlot = plot.offsetBy(dx: g.frame(in: .global).minX, dy: g.frame(in: .global).minY)
             let pt = { (t: Double, p: Double) in CGPoint(x: plot.minX + plot.width * (t - tRange.lowerBound) / (tRange.upperBound - tRange.lowerBound), y: plot.maxY - plot.height * p / 100) }
             ZStack(alignment: .topLeading) {
                 grid(plot, pt)
-                CurveShape(curve: curve).path(in: plot).strokedPath(.init(lineWidth: 3, lineCap: .round, lineJoin: .round)).fill(Ink.fan)
-                if let l = live, tRange.contains(l.temp) {
-                    Path { $0.move(to: pt(l.temp, 0)); $0.addLine(to: pt(l.temp, 100)) }.stroke(Ink.heat, style: .init(lineWidth: 1.5, dash: [4, 4]))
-                    Circle().fill(Ink.heat).overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2)).frame(width: 12, height: 12).position(pt(l.temp, curvePercent(curve, at: l.temp)))
-                    Text("现在 \(Int(l.temp.rounded()))°").font(.caption).padding(.horizontal, 4).background(Color(nsColor: .windowBackgroundColor)).position(x: pt(l.temp, 0).x, y: 8)
-                }
-                ForEach(curve.indices, id: \.self) { i in handle(i, plot, pt) }
+                CurveArea(curve: curve).path(in: plot).fill(LinearGradient(colors: [Ink.fan.opacity(0.30), Ink.fan.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                CurveShape(curve: curve).path(in: plot).strokedPath(.init(lineWidth: 3, lineCap: .round, lineJoin: .round)).fill(Ink.fan).shadow(color: Ink.fan.opacity(0.5), radius: 7)
+                // 横轴就是一条温度色带
+                RoundedRectangle(cornerRadius: 2).fill(LinearGradient(stops: (0...10).map { .init(color: Ink.temp(40 + 6 * Double($0)), location: Double($0) / 10) }, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: plot.width, height: 4).position(x: plot.midX, y: plot.maxY + 8)
+                if let t = live { marker(max(tRange.lowerBound, min(tRange.upperBound, t)), t, plot, pt) }
+                ForEach(curve.indices, id: \.self) { i in handle(i, pt) }
             }
             // 整张画布统一接收拖动，抓离光标最近的圆点，不用精确点中。
             .frame(width: g.size.width, height: g.size.height).contentShape(Rectangle())
@@ -110,30 +134,42 @@ struct CurveEditor: View {
         }
     }
 
+    private func marker(_ x: Double, _ t: Double, _ plot: CGRect, _ pt: (Double, Double) -> CGPoint) -> some View {
+        let p = pt(x, curvePercent(curve, at: x)), c = Ink.temp(t)
+        return ZStack(alignment: .topLeading) {
+            Path { $0.move(to: .init(x: p.x, y: plot.minY)); $0.addLine(to: .init(x: p.x, y: plot.maxY)) }.stroke(c.opacity(0.8), style: .init(lineWidth: 1.5, dash: [3, 4]))
+            Circle().fill(c).frame(width: 11, height: 11).shadow(color: c, radius: 6).position(p)
+            Text("现在 \(Int(t.rounded()))°").font(.figure(11, .semibold)).foregroundStyle(c).padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(c.opacity(0.15))).fixedSize().position(x: min(p.x, plot.maxX - 30), y: 12)
+        }
+    }
+
     private func grid(_ r: CGRect, _ pt: @escaping (Double, Double) -> CGPoint) -> some View {
         ZStack(alignment: .topLeading) {
             Path { p in
                 for v in stride(from: 0.0, through: 100, by: 25) { p.move(to: pt(tRange.lowerBound, v)); p.addLine(to: pt(tRange.upperBound, v)) }
-                for t in stride(from: 40.0, through: 100, by: 10) { p.move(to: pt(t, 0)); p.addLine(to: pt(t, 100)) }
+                for t in stride(from: 50.0, through: 90, by: 10) { p.move(to: pt(t, 0)); p.addLine(to: pt(t, 100)) }
             }.stroke(Ink.grid, lineWidth: 1)
             ForEach([0.0, 25, 50, 75, 100], id: \.self) { v in
-                Text("\(Int(v))%").frame(width: left - 8, alignment: .trailing).position(x: (left - 8) / 2, y: pt(40, v).y)
-                Text("\(Int(rpm(v) / 10) * 10)").frame(width: right - 8, alignment: .leading).position(x: r.maxX + 8 + (right - 8) / 2, y: pt(40, v).y)
+                Text("\(Int(v))%").frame(width: Self.left - 10, alignment: .trailing).position(x: (Self.left - 10) / 2, y: pt(40, v).y)
+                Text(String(Int(rpm(v) / 10) * 10)).frame(width: Self.right - 8, alignment: .leading).position(x: r.maxX + 8 + (Self.right - 8) / 2, y: pt(40, v).y)
             }
-            ForEach(Array(stride(from: 40.0, through: 100, by: 10)), id: \.self) { t in Text("\(Int(t))°").position(x: pt(t, 0).x, y: r.maxY + 19) }
-            Text("力度").position(x: 18, y: 8); Text("转速").position(x: r.maxX + 22, y: 8)
-        }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            ForEach(Array(stride(from: 40.0, through: 100, by: 10)), id: \.self) { t in Text("\(Int(t))°").position(x: pt(t, 0).x, y: r.maxY + 24) }
+            Text("力度").position(x: 21, y: 10); Text("转/分").position(x: r.maxX + 24, y: 10)
+        }.font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
     }
 
-    private func handle(_ i: Int, _ plot: CGRect, _ pt: (Double, Double) -> CGPoint) -> some View {
-        let c = curve[i], p = pt(c.temp, c.pct), on = active == i
+    private func handle(_ i: Int, _ pt: (Double, Double) -> CGPoint) -> some View {
+        let c = curve[i], on = active == i
         return ZStack {
-            Circle().fill(Color(nsColor: .controlBackgroundColor)).overlay(Circle().stroke(Ink.fan, lineWidth: 3)).frame(width: on ? 20 : 16, height: on ? 20 : 16)
-            if on { Text("\(Int(c.temp))° → \(Int(c.pct))%").font(.caption).monospacedDigit().padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).fixedSize().offset(x: c.temp > 85 ? -56 : 0, y: c.pct > 88 ? 24 : -24) }
+            Circle().fill(Ink.fan.opacity(on ? 0.25 : 0)).frame(width: 32, height: 32)
+            Circle().fill(.white).overlay(Circle().strokeBorder(Ink.fan, lineWidth: 3.5)).frame(width: on ? 18 : 15, height: on ? 18 : 15).shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+            if on {
+                Text("\(Int(c.temp))°  \(Int(c.pct))%").font(.figure(11, .semibold)).padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.regularMaterial, in: Capsule()).fixedSize().offset(x: c.temp > 85 ? -58 : 0, y: c.pct > 88 ? 26 : -28)
+            }
         }
-        .frame(width: 32, height: 32)
-        .position(p)
+        .frame(width: 32, height: 32).animation(.snappy(duration: 0.18), value: on)
+        .position(pt(c.temp, c.pct))
         .accessibilityLabel("第 \(i + 1) 个点，\(Int(c.temp)) 度时 \(Int(c.pct))%")
     }
     private func nearest(_ l: CGPoint, _ pt: (Double, Double) -> CGPoint) -> Int? {
@@ -149,20 +185,19 @@ struct CurveEditor: View {
 
 /// 和上面的曲线对齐同一条温度轴：看清平时待在哪个温度，就知道该调哪一段。
 struct Distribution: View {
-    let data: [(low: Double, share: Double)], hot: Double
+    let data: [(low: Double, share: Double)]
     var body: some View {
         let top = max(0.05, data.map(\.share).max() ?? 0)
         VStack(alignment: .leading, spacing: 4) {
-            Note(data.allSatisfy { $0.share == 0 } ? "再运行一会儿，这里会显示各温度停留的时间。" : "近 24 小时停在各温度的时间")
+            Note(data.allSatisfy { $0.share == 0 } ? "再运行一会儿，这里会显示各温度停留的时间。" : "近 24 小时停在各温度的时间").padding(.leading, CurveEditor.left)
             GeometryReader { g in
-                let w = (g.size.width - 92) / 12
+                let w = (g.size.width - CurveEditor.left - CurveEditor.right) / 12
                 ForEach(data.prefix(12), id: \.low) { d in
-                    let h = (g.size.height - 16) * d.share / top
-                    VStack(spacing: 1) {
+                    VStack(spacing: 2) {
                         Spacer(minLength: 0)
-                        if d.share >= 0.01 { Text("\(Int((d.share * 100).rounded()))%").font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit() }
-                        UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3).fill(d.low >= hot ? Ink.critical : Ink.heat.opacity(0.75)).frame(height: d.share > 0 ? max(1, h) : 0)
-                    }.frame(width: w - 2, height: g.size.height).offset(x: 41 + w * (d.low - 40) / 5)
+                        if d.share >= 0.01 { Text("\(Int((d.share * 100).rounded()))%").font(.figure(9)).foregroundStyle(.secondary) }
+                        UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4).fill(Ink.temp(d.low + 2.5).gradient).frame(height: d.share > 0 ? max(1.5, (g.size.height - 16) * d.share / top) : 0)
+                    }.frame(width: w - 3, height: g.size.height).offset(x: CurveEditor.left + 1.5 + w * (d.low - 40) / 5)
                 }
             }
         }.accessibilityLabel("近 24 小时温度分布")

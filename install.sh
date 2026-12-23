@@ -8,5 +8,5 @@ pkill -x ThermalGuard 2>/dev/null || true
 for _ in $(seq 1 30); do pgrep -x ThermalGuard >/dev/null || break; sleep 0.2; done
 rm -rf "$DEST"
 cp -R build/ThermalGuard.app "$DEST"
-open "$DEST"
+open "$DEST" 2>/dev/null || { sleep 1; open "$DEST"; }   # 刚退出就重开，系统偶尔会报找不到进程
 echo "已安装到 $DEST，看菜单栏右上角的温度图标"

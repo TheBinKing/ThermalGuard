@@ -1,0 +1,21 @@
+name: 编译和测试
+# 私有仓库的 macOS 运行时间按 10 倍计费，所以只在合并请求和手动触发时跑。
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 编译
+        run: ./build.sh
+      - name: 单元测试
+        run: build/tmp/tests
+      - name: 检查签名、脚本和打包
+        run: |
+          bash -n install.sh Resources/helper.sh Tests/e2e.sh
+          Tools/package.sh build/ThermalGuard.app

@@ -1,0 +1,25 @@
+name: 报告问题
+description: 程序出错、读数不对或风扇不听话
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 贴日志或截图前，请先看一眼里面有没有不想公开的内容，比如装了哪些软件。
+  - type: input
+    id: machine
+    attributes: {label: 机型和系统版本, placeholder: "例：MacBook Pro 14 寸 M4，macOS 15.1"}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: 散热管家版本, placeholder: "例：3.2.1"}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: 发生了什么, description: 做了什么操作、看到了什么、本来应该怎样}
+    validations: {required: true}
+  - type: dropdown
+    id: others
+    attributes: {label: 有没有同时开别的风扇程序, options: [没有, 有]}
+  - type: textarea
+    id: log
+    attributes: {label: 组件日志（可选）, description: "/Library/Application Support/ThermalGuard/daemon.log 最后几十行", render: text}

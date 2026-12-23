@@ -167,7 +167,8 @@ enum Snapshot {
         // 让控件按“前台程序”的样子画，不用真的抢用户的焦点。
         let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
         class_replaceMethod(NSApplication.self, #selector(getter: NSApplication.isActive), imp_implementationWithBlock(yes), "B@:")
-        let m = Monitor(demo: true); m.seedDemo(); m.appear(); m.start()
+        let m = Monitor(demo: true); m.fakeApps = true; m.seedDemo(); m.appear(); m.start()
+        m.setPolicy("/System/Applications/Photos.app", .whenHot)
         var windows: [(String, NSWindow)] = []
         for (i, t) in Tab.allCases.enumerated() {
             let nav = Nav(); nav.tab = t
@@ -202,7 +203,7 @@ enum Snapshot {
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             for (name, w) in windows {
                 NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: w)
-                if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) {
+                if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .bestResolution]) {
                     try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name)\(dark ? "-dark" : "").png"))
                 } else { print("截图失败 \(name)") }
             }

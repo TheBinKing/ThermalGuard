@@ -2,3 +2,8 @@ build/
 dist/
 .DS_Store
 ._*
+*.log
+history.csv
+events.json
+.vscode/
+.idea/

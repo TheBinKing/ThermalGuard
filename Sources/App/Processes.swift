@@ -79,6 +79,18 @@ enum Processes {
         }
         others = next; othersCache = out
     }
+    /// 截图用的假列表，只含 macOS 自带的程序，免得把自己装了什么软件拍进去。
+    /// 进程号填的是本程序自己：降速会跳过自己，不会误伤别的进程。
+    static func demo() -> [AppLoad] {
+        func app(_ path: String, _ cpu: Double, _ watts: Double?, _ hours: Double, _ n: Int, system: Bool = false) -> AppLoad {
+            AppLoad(id: path, name: displayName(path), system: system, cpu: cpu, watts: watts, cpuSeconds: hours * 3600, pids: Array(repeating: getpid(), count: n))
+        }
+        return [app("/System/Applications/Utilities/Terminal.app", 146, 6.8, 1.6, 9), app("/System/Cryptexes/App/System/Applications/Safari.app", 58, 2.4, 3.2, 14),
+                app("/System/Library/PrivateFrameworks/MediaAnalysis.framework/mediaanalysisd", 41, 1.7, 0.9, 1, system: true), app("/System/Applications/Photos.app", 23, 1.0, 0.5, 3),
+                app("/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", 17, nil, 2.1, 1, system: true), app("/System/Applications/Music.app", 9, 0.3, 0.7, 2),
+                app("/System/Applications/Mail.app", 6, 0.2, 0.3, 4), app("/System/Library/Frameworks/CoreServices.framework/mds_stores", 4, nil, 0.4, 1, system: true),
+                app("/System/Applications/Notes.app", 2, 0.1, 0.1, 1), app("/System/Applications/Calendar.app", 1, 0.1, 0.1, 2)]
+    }
     private static func isSystem(_ path: String) -> Bool { ["/System/", "/usr/", "/sbin/", "/bin/", "/Library/Apple/"].contains(where: path.hasPrefix) }
     private static func ownPids() -> [pid_t] {
         let type = UInt32(PROC_UID_ONLY), bytes = proc_listpids(type, getuid(), nil, 0)

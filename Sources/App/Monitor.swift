@@ -59,6 +59,7 @@ final class Monitor: ObservableObject {
     private var slowed: Set<String> = []          // 当前因为过热被临时降速的程序
     private var culpritLoad: [String: Double] = [:]
     private var pushAfterInstall = false
+    var fakeApps = false   // 截图时用假的程序列表和读数
 
     init(demo: Bool = false) {
         // 演示和自检用单独的一份设置，不碰用户的。
@@ -121,6 +122,12 @@ final class Monitor: ObservableObject {
 
     private func apply(_ t: TempReading?, _ w: Double?, _ r: [Double], _ d: DaemonStatus?, _ gen: Int) {
         let time = Date(), dt = time.timeIntervalSince(lastTick)
+        var t = t, w = w, r = r
+        if fakeApps {   // 截图时读数也用演示的，转速按曲线算，几处数字才对得上
+            let v = 71 + 2 * sin(time.timeIntervalSince1970 / 9)
+            t = TempReading(cpuHot: v, gpuHot: v - 7, battery: 31, ssd: 38); w = 34
+            r = limits.map { $0.min + ($0.max - $0.min) * curvePercent(config.curve, at: smooth.smoothed ?? v) / 100 }
+        }
         if dt > 30 { smooth = Governor(); finishEvent(at: lastTick) }   // 睡眠醒来，旧状态作废
         _ = smooth.step(temp: t?.hottest, dt: min(10, dt), config: FanConfig())
         lastTick = time; now = time
@@ -184,9 +191,9 @@ final class Monitor: ObservableObject {
     // MARK: 发热程序
 
     func refreshApps() {
-        appsAt = Date()
+        appsAt = Date(); let fake = fakeApps
         worker.async {
-            let all = Processes.sample().sorted { $0.cpu > $1.cpu }
+            let all = (fake ? Processes.demo() : Processes.sample()).sorted { $0.cpu > $1.cpu }
             if !all.isEmpty { Task { @MainActor in self.received(all) } }
         }
     }

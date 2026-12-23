@@ -32,7 +32,8 @@ struct AppsPage: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(shown)) { row($0, top) }
-                    ForEach(missing, id: \.self) { k in
+                    // 编号要和上面的行不同，否则程序后来启动了，这里还会显示“没在运行”。
+                    ForEach(missing.map { (id: "未运行 " + $0, key: $0) }, id: \.id) { _, k in
                         HStack(spacing: 14) { AppIcon(path: k, size: 28); Text(Processes.displayName(k)); Text("没在运行").foregroundStyle(.secondary); Spacer(); menu(k) }.font(.system(size: 13)).padding(.horizontal, 20).frame(height: 46)
                     }
                 }

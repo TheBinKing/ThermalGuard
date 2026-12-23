@@ -1,5 +1,5 @@
 #!/bin/bash
-# 演练模式端到端测试：不写硬件，不需要 root。三组互不相干，同时跑。
+# 演练模式端到端测试：不写硬件，不需要 root。六组互不相干，同时跑。
 cd "$(dirname "$0")/.."; D=$PWD/build/tmp/thermalguardd
 T=$(mktemp -d /tmp/tg.XXXXXX); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
 q(){ python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1" 2>/dev/null; }
@@ -28,4 +28,14 @@ refuse(){ begin refuse --fault refuse; $D set full $A >/dev/null
   ok "系统拒绝时报错并交还" "$($D status $A | q '(d["holding"], bool(d.get("error")))')/$(marker)" "(False, True)/无"; kill $P; }
 override(){ begin override --fault override; $D set curve quiet $A >/dev/null; sleep 9
   ok "被别的程序抢风扇能发现" "$($D status $A | q 'd["conflict"]')" True; kill $P; }
-main & a=$!; refuse & b=$!; override & c=$!; wait $a $b $c 2>/dev/null
+locked(){ begin locked --fault locked; $D set full $A >/dev/null
+  ok "被系统占着时显示正在接管" "$($D status $A | q '(d["holding"], d["taking"], d.get("error"))')/$(marker)" "(False, True, None)/有"; sleep 7
+  ok "系统让出后接管成功" "$($D status $A | q '(d["holding"], d["taking"], d["targetRPM"], d.get("error"), d["conflict"])')" "(True, False, [5777, 5777], None, False)"
+  $D set auto $A >/dev/null; ok "交还时收回让出请求" "$($D status $A | q '(d["holding"], d["taking"])')/$(marker)" "(False, False)/无"
+  $D set full $A >/dev/null; kill -9 $P; wait $P 2>/dev/null; begin locked; ok "等待让出时被强杀，重启后先交还" "$(grep -c '先交还风扇' "$T/$N/log")" 1; kill $P; }
+stuck(){ begin stuck --fault stuck; $D set full $A >/dev/null; sleep 10
+  ok "系统一直不让出时报错并交还" "$($D status $A | q '(d["holding"], d["taking"], "没让出" in (d.get("error") or ""))')/$(marker)" "(False, False, True)/无"
+  ok "失败后不反复折腾" "$(grep -c '请系统让出' "$T/$N/log")" 1; kill $P; }
+retake(){ begin retake --fault retake; $D set full $A >/dev/null; sleep 21
+  ok "接管后被抢回，能重新接管" "$($D status $A | q '(d["holding"], d.get("error"))')/$(grep -c '已接管风扇' "$T/$N/log")" "(True, None)/2"; kill $P; }
+main & a=$!; refuse & b=$!; override & c=$!; locked & e=$!; stuck & f=$!; retake & g=$!; wait $a $b $c $e $f $g 2>/dev/null

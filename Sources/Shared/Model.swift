@@ -118,7 +118,7 @@ struct Governor {
 }
 
 struct DaemonStatus: Codable {
-    static let current = 2
+    static let current = 3
     var version = DaemonStatus.current
     var config: FanConfig
     var holding: Bool        // 当前是否由本程序控制风扇
@@ -129,6 +129,7 @@ struct DaemonStatus: Codable {
     var targetRPM: [Double]
     var conflict: Bool       // 有别的程序在改风扇
     var error: String?
+    var taking: Bool? = nil  // 正在等系统让出风扇
 }
 
 struct Request: Codable { var cmd: String; var config: FanConfig?; var lowPower: Bool? }

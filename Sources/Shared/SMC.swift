@@ -38,6 +38,8 @@ struct SMCValue {
 final class SMC {
     private var conn: io_connect_t = 0
     private var infoCache: [UInt32: SMCKeyInfo] = [:]
+    /// 最近一次失败的原因，写日志用：kr 是系统接口的返回值，smc 是芯片固件的返回值。
+    private(set) var lastFailure = "无"
 
     init?() {
         // 结构体必须正好 80 字节，否则内核会拒绝或读错位。
@@ -58,7 +60,9 @@ final class SMC {
         var out = SMCParam()
         var size = MemoryLayout<SMCParam>.stride
         let r = IOConnectCallStructMethod(conn, 2, &input, MemoryLayout<SMCParam>.stride, &out, &size)
-        return r == KERN_SUCCESS && out.result == 0 ? out : nil
+        if r == KERN_SUCCESS && out.result == 0 { return out }
+        lastFailure = String(format: "kr=0x%x smc=0x%02x", UInt32(bitPattern: r), out.result)
+        return nil
     }
 
     private func info(_ key: UInt32) -> SMCKeyInfo? {

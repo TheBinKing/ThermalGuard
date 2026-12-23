@@ -14,6 +14,10 @@ protocol FanHardware: AnyObject {
     func actual(_ i: Int) -> Double?
     func setManual(_ i: Int, _ on: Bool) -> Bool
     func setTarget(_ i: Int, _ rpm: Double) -> Bool
+    /// M1–M4 上系统的温控进程占着风扇，直接改手动会被拒。yield(true) 请它让出（几秒后才松手），yield(false) 收回。
+    func yield(_ on: Bool) -> Bool
+    /// 写日志用的现场状态。
+    var detail: String { get }
 }
 
 final class SMCFans: FanHardware {
@@ -35,20 +39,50 @@ final class SMCFans: FanHardware {
     func isManual(_ i: Int) -> Bool { smc.number(modeKeys[i]) == 1 }
     func target(_ i: Int) -> Double? { smc.number("F\(i)Tg") }
     func actual(_ i: Int) -> Double? { smc.number("F\(i)Ac") }
-    func setManual(_ i: Int, _ on: Bool) -> Bool { smc.write(modeKeys[i], on ? 1 : 0) && isManual(i) == on }
-    func setTarget(_ i: Int, _ rpm: Double) -> Bool { smc.write("F\(i)Tg", rpm) }
+    func setManual(_ i: Int, _ on: Bool) -> Bool {
+        if !on, smc.number(modeKeys[i]) == 0 { return true }
+        // 固件偶尔忙，短暂重试；写成功后读回来可能慢半拍，也等一下。
+        guard attempt({ smc.write(modeKeys[i], on ? 1 : 0) }) else { return false }
+        return attempt { isManual(i) == on }
+    }
+    func setTarget(_ i: Int, _ rpm: Double) -> Bool { attempt { smc.write("F\(i)Tg", rpm) } }
+    func yield(_ on: Bool) -> Bool {
+        guard let v = smc.number("Ftst") else { return !on }   // 没有这个键的机型不需要让出
+        return v == (on ? 1 : 0) || attempt { smc.write("Ftst", on ? 1 : 0) }
+    }
+    private func attempt(_ f: () -> Bool) -> Bool {
+        for i in 0..<5 { if f() { return true }; if i < 4 { usleep(40_000) } }
+        return false
+    }
+    var detail: String {
+        let v = (modeKeys + ["Ftst"] + limits.indices.map { "F\($0)Tg" }).map { "\($0)=\(smc.number($0).map { String(Int($0)) } ?? "无")" }.joined(separator: " ")
+        return "\(v)，最近失败 \(smc.lastFailure)"
+    }
 }
 
-/// 演练用：不写硬件，只记在内存里。fault 可模拟系统拒绝（refuse）或被别的程序改写（override）。
+/// 演练用：不写硬件，只记在内存里。fault 可模拟：完全拒绝（refuse）、要先让出才能接管（locked）、
+/// 答应让出却一直不松手（stuck）、接管后又被抢回一次（retake）、被别的程序改写（override）。
 final class DryFans: FanHardware {
     let limits: [FanLimits]
     private var man: [Bool], tgt: [Double]
     private let fault: String?
+    private var yielded: Date?, tookAt: Date?, stolen = false
     init(_ l: [FanLimits], fault: String?) { self.fault = fault; limits = l; man = l.map { _ in false }; tgt = l.map(\.min) }
-    func isManual(_ i: Int) -> Bool { man[i] }
+    func isManual(_ i: Int) -> Bool {
+        // retake：接管约 8 秒后被系统抢回一次，要重新走一遍让出流程。
+        if fault == "retake", !stolen, let t = tookAt, t.timeIntervalSinceNow < -8 { stolen = true; man = man.map { _ in false }; yielded = nil }
+        return man[i]
+    }
     func target(_ i: Int) -> Double? { tgt[i] }
     func actual(_ i: Int) -> Double? { tgt[i] }
-    func setManual(_ i: Int, _ on: Bool) -> Bool { if on, fault == "refuse" { return false }; man[i] = on; return true }
+    func setManual(_ i: Int, _ on: Bool) -> Bool {
+        if on, fault == "refuse" || fault == "stuck" { return false }
+        if on, fault == "locked" || fault == "retake", yielded.map({ $0.timeIntervalSinceNow > -3 }) ?? true { return false }
+        if on, tookAt == nil { tookAt = Date() }
+        man[i] = on; return true
+    }
+    func yield(_ on: Bool) -> Bool { if on, fault == "refuse" { return false }; yielded = on ? (yielded ?? Date()) : nil; return true }
+    var detail: String { "演练 \(fault ?? "正常") 让出=\(yielded != nil)" }
     func setTarget(_ i: Int, _ rpm: Double) -> Bool { tgt[i] = fault == "override" ? rpm * 0.9 : rpm; return true }
 }
 
@@ -62,6 +96,9 @@ final class Daemon {
     private let dry: Bool
     private var config = FanConfig(), governor = Governor()
     private var holding = false, asleep = false
+    private var touched = false          // 动过硬件（请求让出或已接管），停下时必须交还
+    private var yieldedAt: Date?, retryAfter: Date?
+    private let patience: TimeInterval   // 最多等系统让出多久
     private var written: [Double?]
     private var overrides: [Date] = []   // 别的程序改掉我们设定的时刻
     private var error: String?
@@ -69,14 +106,14 @@ final class Daemon {
     private var timer: DispatchSourceTimer?
 
     init(fans: FanHardware, sensors: TempSensors, stateDir: String, dry: Bool) {
-        self.fans = fans; self.sensors = sensors; self.dry = dry
+        self.fans = fans; self.sensors = sensors; self.dry = dry; patience = dry ? 6 : 40
         let dir = URL(fileURLWithPath: stateDir)
         configURL = dir.appendingPathComponent("config.json")
         markerURL = dir.appendingPathComponent("holding")
         written = fans.limits.map { _ in nil }
         if let d = try? Data(contentsOf: configURL), let c = try? JSONDecoder().decode(FanConfig.self, from: d), c.problem() == nil { config = c }
         // 上次若被强杀，风扇可能还停在手动模式，先交还再说。
-        if FileManager.default.fileExists(atPath: markerURL.path) { log("上次未正常退出，先交还风扇"); holding = true; release() }
+        if FileManager.default.fileExists(atPath: markerURL.path) { log("上次未正常退出，先交还风扇"); touched = true; release() }
     }
 
     func start() {
@@ -95,47 +132,68 @@ final class Daemon {
         var current: Double?
         if !holding, let l = fans.limits.first, let a = fans.actual(0) { current = max(0, min(100, (a - l.min) / (l.max - l.min) * 100)) }
         switch governor.step(temp: sensors.read()?.hottest, dt: dt, config: config, current: current) {
-        case .release: if holding { release() }
+        case .release: if touched { release() }
         case .hold(let pct): apply(pct)
         }
     }
 
     private func apply(_ pct: Double) {
-        if !holding {
-            // 先落标记再接管：中途被杀，下次启动也知道要交还。
+        if let t = retryAfter { if t > Date() { return }; retryAfter = nil }
+        if !touched {
+            // 先落标记再动硬件：中途被杀，下次启动也知道要交还。
             guard FileManager.default.createFile(atPath: markerURL.path, contents: nil) else { error = "无法写入状态目录"; return }
-            holding = true
+            touched = true
         }
-        var failed = false, overridden = false
+        guard takeOver() else { return }
+        var overridden = false
         for (i, l) in fans.limits.enumerated() {
             let rpm = ((l.min + (l.max - l.min) * pct / 100) / 10).rounded() * 10
             let goal = min(l.max, max(l.min, rpm))
-            let manual = fans.isManual(i)
-            if let w = written[i], !manual || abs((fans.target(i) ?? w) - w) > 30 { overridden = true }
-            if !manual, !fans.setManual(i, true) { failed = true; continue }
-            if !fans.setTarget(i, goal) { failed = true; continue }
+            if let w = written[i], abs((fans.target(i) ?? w) - w) > 30 { overridden = true }
+            guard fans.setTarget(i, goal) else { return fail("写第 \(i + 1) 个风扇的转速被拒") }
             written[i] = goal
         }
+        note(overridden)
+        if !holding { holding = true; log("已接管风扇\(yieldedAt.map { String(format: "，等系统让出用了 %.0f 秒", -$0.timeIntervalSinceNow) } ?? "")，\(fans.detail)") }
+        error = nil
+    }
+
+    /// 把全部风扇切到手动。直接切不动就请系统让出，之后每 2 秒再试，直到成功或超时。
+    private func takeOver() -> Bool {
+        let auto = fans.limits.indices.filter { !fans.isManual($0) }
+        if auto.isEmpty { return true }
+        if holding { log("风扇被改回自动，重新接管"); note(true); holding = false; yieldedAt = nil }
+        if auto.allSatisfy({ fans.setManual($0, true) }) { return true }
+        if let t = yieldedAt {
+            if -t.timeIntervalSinceNow > patience { fail("等了 \(Int(patience)) 秒系统仍没让出风扇") }
+        } else {
+            log("直接接管被拒，请系统让出风扇，\(fans.detail)")
+            if fans.yield(true) { yieldedAt = Date() } else { fail("系统不肯让出风扇") }
+        }
+        return false
+    }
+    private func note(_ overridden: Bool) {
         if overridden { overrides.append(Date()) }
         overrides.removeAll { $0.timeIntervalSinceNow < -30 }
-        if failed {
-            if error == nil { log("写风扇失败，交还系统") }
-            release(); error = "系统拒绝了风扇控制，已交还系统自动"
-        } else { error = nil }
+    }
+    private func fail(_ why: String) {
+        log("\(why)，交还系统，一分钟后再试。\(fans.detail)")
+        release(); error = "\(why)，风扇已交还系统。一分钟后自动再试。"; retryAfter = Date().addingTimeInterval(60)
     }
 
     /// 交还系统自动控制。
     func release() {
         var ok = true
         for i in fans.limits.indices where !fans.setManual(i, false) { ok = false }
+        if !fans.yield(false) { ok = false }
         written = fans.limits.map { _ in nil }
-        overrides = []
-        if ok { holding = false; try? FileManager.default.removeItem(at: markerURL) }
-        else { error = "交还风扇失败，会继续重试" }
+        overrides = []; yieldedAt = nil; holding = false
+        if ok { touched = false; error = nil; try? FileManager.default.removeItem(at: markerURL) }
+        else { log("交还风扇失败，\(fans.detail)"); error = "交还风扇失败，会继续重试" }
     }
 
-    func willSleep() { queue.sync { asleep = true; if holding { release() } } }
-    func didWake() { queue.async { self.asleep = false; self.last = .now(); self.governor.reset() } }
+    func willSleep() { queue.sync { asleep = true; if touched { release() } } }
+    func didWake() { queue.async { self.asleep = false; self.retryAfter = nil; self.last = .now(); self.governor.reset() } }
 
     func handle(_ r: Request) -> DaemonStatus {
         queue.sync {
@@ -143,7 +201,7 @@ final class Daemon {
             if r.cmd == "set", let c = r.config {
                 rejected = c.problem()
                 if rejected == nil {
-                    config = c; error = nil
+                    config = c; error = nil; retryAfter = nil
                     if let d = try? JSONEncoder().encode(c) { try? d.write(to: configURL, options: .atomic) }
                     log("切换到 \(c.mode.rawValue) \(c.preset)")
                     step()
@@ -152,7 +210,7 @@ final class Daemon {
                 if !setLowPower(on) { rejected = "切换低功耗模式失败" }
             } else if r.cmd != "status" { rejected = "未知命令" }
             return DaemonStatus(config: config, holding: holding, emergency: governor.emergency, resting: governor.resting, limits: fans.limits, controlTemp: governor.smoothed,
-                                targetRPM: fans.limits.indices.map { fans.target($0) ?? 0 }, conflict: overrides.count >= 3, error: rejected ?? error)
+                                targetRPM: fans.limits.indices.map { fans.target($0) ?? 0 }, conflict: overrides.count >= 3, error: rejected ?? error, taking: touched && !holding && yieldedAt != nil)
         }
     }
 

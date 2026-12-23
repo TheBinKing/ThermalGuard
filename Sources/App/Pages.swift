@@ -233,14 +233,17 @@ struct SettingsPage: View {
 extension Monitor {
     var controlState: (text: String, color: Color) {
         if let d = daemon {
+            if outdated { return ("需要更新", Ink.warning) }
             if d.conflict || d.error != nil { return ("控制受阻", Ink.critical) }
-            return (outdated ? "需要更新" : "运行中", outdated ? Ink.warning : Ink.good)
+            return d.taking == true ? ("正在接管", Ink.warning) : ("运行中", Ink.good)
         }
         return installed ? ("没有响应", Ink.critical) : ("未安装", .secondary)
     }
     /// 侧栏底部那一行：现在到底是谁在管风扇。
     var whoControls: String {
         guard let d = daemon else { return otherControls ? (iFanRunning ? "iFan 在控制风扇" : "别的程序在控制风扇") : "系统在控制风扇" }
+        if d.config.mode != .auto, d.error != nil { return "没接管成功，系统在控制风扇" }
+        if d.taking == true { return "正在接管风扇，约需几秒" }
         switch d.config.mode {
         case .auto: return "系统在控制风扇"
         case .full: return "锁定全速"

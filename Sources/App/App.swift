@@ -19,11 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var item: NSStatusItem!
     private var window: NSWindow?
     private var signals: [DispatchSourceSignal] = []
+    private var shownIcon = "", windowSeen = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
             Snapshot.run(to: CommandLine.arguments[i + 1], dark: CommandLine.arguments.contains("--dark")); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--bench"), i + 1 < CommandLine.arguments.count { Bench.run(CommandLine.arguments[i + 1]); return }
         // 已有一份在运行就让它来，避免菜单栏出现两个图标。
         let id = Bundle.main.bundleIdentifier ?? "local.thermalguard"
         if let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != getpid() }) { other.activate(); exit(0) }
@@ -43,9 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         item.button?.imagePosition = .imageLeading
         item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         popover.behavior = .transient; popover.delegate = self
-        let host = NSHostingController(rootView: PanelView(m: monitor, open: { [weak self] in self?.showWindow() }))
-        host.sizingOptions = .preferredContentSize
-        popover.contentViewController = host
         monitor.onUpdate = { [weak self] in self?.updateTitle() }
         updateTitle(); monitor.start()
         if !UserDefaults.standard.bool(forKey: "opened") { UserDefaults.standard.set(true, forKey: "opened"); showWindow() }
@@ -55,25 +54,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func updateTitle() {
         guard let b = item?.button else { return }
-        let t = monitor.temp
-        b.image = NSImage(systemSymbolName: t.map { HeatLevel($0).icon } ?? "thermometer.medium", accessibilityDescription: "芯片温度")
+        let t = monitor.temp, icon = t.map { HeatLevel($0).icon } ?? "thermometer.medium"
+        if icon != shownIcon { shownIcon = icon; b.image = NSImage(systemSymbolName: icon, accessibilityDescription: "芯片温度") }
         let temp = t.map { "\(Int($0.rounded()))°" } ?? "--"
+        let text: String
         switch monitor.style {
-        case .temp: b.title = " " + temp
-        case .tempFan: b.title = " \(temp)  " + (monitor.meanRPM < 100 ? "停转" : "\(Int(monitor.meanRPM / 10) * 10) 转")
-        case .tempPower: b.title = " \(temp)  \(Int((monitor.watts ?? 0).rounded())) W"
-        case .icon: b.title = ""
+        case .temp: text = " " + temp
+        case .tempFan: text = " \(temp)  " + (monitor.meanRPM < 100 ? "停转" : "\(Int(monitor.meanRPM / 10) * 10) 转")
+        case .tempPower: text = " \(temp)  \(Int((monitor.watts ?? 0).rounded())) W"
+        case .icon: text = ""
         }
+        if b.title != text { b.title = text }   // 没变就不重画菜单栏
     }
     @objc private func toggle() {
         guard let b = item.button else { return }
         if popover.isShown { popover.performClose(nil) } else {
+            // 弹窗内容用时才建、关掉就丢，平时不占内存也不跟着刷新。
+            let host = NSHostingController(rootView: PanelView(m: monitor, open: { [weak self] in self?.showWindow() }))
+            host.sizingOptions = .preferredContentSize; popover.contentViewController = host
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         }
     }
     func popoverWillShow(_ n: Notification) { monitor.appear() }
-    func popoverDidClose(_ n: Notification) { monitor.disappear() }
+    func popoverDidClose(_ n: Notification) { monitor.disappear(); popover.contentViewController = nil; tidy() }
 
     @objc private func openTab(_ i: NSMenuItem) { nav.tab = Tab.allCases[i.tag]; showWindow() }
 
@@ -83,12 +87,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if window == nil {
             let w = Self.makeWindow(monitor, nav)
             w.delegate = self; w.isReleasedWhenClosed = false; w.center(); w.setFrameAutosaveName("main3")
-            window = w; monitor.appear()
+            window = w; seen(true)
         }
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
-    func windowWillClose(_ n: Notification) { window = nil; monitor.disappear(); NSApp.setActivationPolicy(.accessory) }
+    func windowWillClose(_ n: Notification) { seen(false); window = nil; NSApp.setActivationPolicy(.accessory); tidy() }
+    // 窗口被完全挡住、最小化、在别的桌面或屏幕关着时，都按“没人看”处理。
+    func windowDidChangeOcclusionState(_ n: Notification) { if let w = window { seen(w.occlusionState.contains(.visible)) } }
+    private func seen(_ on: Bool) {
+        guard on != windowSeen else { return }
+        windowSeen = on; if on { monitor.appear() } else { monitor.disappear() }
+    }
+    /// 界面关掉后，把用过的内存还给系统。
+    private func tidy() { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) } }
 
     static func makeWindow(_ m: Monitor, _ nav: Nav, _ type: NSWindow.Type = NSWindow.self) -> NSWindow {
         let host = NSHostingController(rootView: MainView(m: m, nav: nav))
@@ -122,6 +134,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
 /// 截图和自检用：不抢前台，但按前台窗口的样子显示和响应鼠标。
 private final class FrontWindow: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
+
+/// 开发用：打开一页跑一会儿，报告程序自己和它启动的子进程用了多少 CPU、占多少内存。数据是演示的，不碰用户设置。
+@MainActor
+enum Bench {
+    static func run(_ page: String) {
+        let m = Monitor(demo: true); m.seedDemo(); m.start()
+        var window: NSWindow?
+        let names = ["overview", "apps", "history", "curve", "settings"]
+        if let i = names.firstIndex(of: page) {
+            let nav = Nav(); nav.tab = Tab.allCases[i]
+            let w = AppDelegate.makeWindow(m, nav, FrontWindow.self); w.setFrameOrigin(NSPoint(x: -6000, y: 200)); w.orderBack(nil); window = w; m.appear()
+        }
+        func cpu(_ who: Int32) -> Double { var r = rusage(); getrusage(who, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
+        func footprint() -> Int { var i = rusage_info_v4(); withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { _ = proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) } }; return Int(i.ri_phys_footprint >> 20) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            let a = cpu(RUSAGE_SELF), b = cpu(RUSAGE_CHILDREN), t = 24.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                print(String(format: "%@\t程序 %.2f%%\t子进程 %.2f%%\t内存 %d MB\t可见 %@", page, (cpu(RUSAGE_SELF) - a) / t * 100, (cpu(RUSAGE_CHILDREN) - b) / t * 100, footprint(), window.map { $0.occlusionState.contains(.visible) ? "是" : "否" } ?? "无窗口"))
+                guard let w = window else { m.shutdown(); exit(0) }
+                w.close(); window = nil; m.disappear(); DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { print("\(page)\t关窗后内存 \(footprint()) MB"); m.shutdown(); exit(0) }
+            }
+        }
+    }
+}
 
 /// 开发用：把每一页渲染成图片检查排版。历史用演示数据，不读写真实记录。
 @MainActor

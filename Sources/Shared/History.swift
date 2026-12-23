@@ -55,8 +55,8 @@ final class HistoryStore {
         if let h = try? FileHandle(forWritingTo: file) { defer { try? h.close() }; _ = try? h.seekToEnd(); try? h.write(contentsOf: data) }
         else { try? data.write(to: file) }
     }
-    func clear() { recent = []; minutes = []; pending = []; if let file { try? FileManager.default.removeItem(at: file) } }
-    func seed(_ s: [Sample]) { minutes = s }   // 只给截图演示用
+    func clear() { recent = []; minutes = []; pending = []; hours = [:]; hoursUpTo = .distantPast; shares = nil; if let file { try? FileManager.default.removeItem(at: file) } }
+    func seed(_ s: [Sample]) { minutes = s; hours = [:]; hoursUpTo = .distantPast; shares = nil }   // 只给截图演示用
 
     static func merge(_ a: [Sample]) -> Sample? {
         guard let l = a.last else { return nil }
@@ -64,10 +64,19 @@ final class HistoryStore {
         return Sample(time: l.time, temp: a.reduce(0) { $0 + $1.temp } / n, peak: a.map(\.peak).max()!,
                       rpm: a.reduce(0) { $0 + $1.rpm } / n, watts: a.reduce(0) { $0 + $1.watts } / n)
     }
-    /// 全部数据，近的用细的、远的用分钟的，不重叠。
-    private var all: [Sample] {
-        guard let f = recent.first else { return minutes }
-        return minutes.filter { $0.time < f.time } + recent
+    var isEmpty: Bool { minutes.isEmpty && recent.isEmpty }
+    /// 按时间排好序的数组里，第一个不早于 t 的位置。
+    private static func index(_ a: [Sample], _ t: Date) -> Int {
+        var lo = 0, hi = a.count
+        while lo < hi { let m = (lo + hi) / 2; if a[m].time < t { lo = m + 1 } else { hi = m } }
+        return lo
+    }
+    /// from 之后的数据，近的用细的、远的用分钟的，不重叠。
+    private func since(_ from: Date) -> [Sample] {
+        let fine = recent[Self.index(recent, from)...]
+        guard let f = recent.first else { return Array(minutes[Self.index(minutes, from)...]) }
+        let a = Self.index(minutes, from), b = Self.index(minutes, f.time)
+        return (a < b ? Array(minutes[a..<b]) : []) + fine
     }
     func series(_ span: Span, now: Date) -> [Sample] {
         let from = now.addingTimeInterval(-span.seconds)
@@ -77,7 +86,7 @@ final class HistoryStore {
             if let p = out.last, m.time.timeIntervalSince(p.time) > max(3 * span.bucket, 180) { seg += 1 }
             m.seg = seg; out.append(m); group = []
         }
-        for s in all where s.time >= from && s.time <= now {
+        for s in since(from) where s.time <= now {
             let k = Int(s.time.timeIntervalSince1970 / span.bucket)
             if k != key { close(); key = k }
             group.append(s)
@@ -87,7 +96,13 @@ final class HistoryStore {
     }
     /// 近 24 小时里，每 5°C 一档各占多少时间（合计为 1）。
     func distribution(now: Date) -> [(low: Double, share: Double)] {
-        let src = minutes.filter { now.timeIntervalSince($0.time) < 86400 } + pending
+        // 每分钟才多一条，没有新的一分钟就用上次的结果。
+        if let s = shares, s.key == minutes.last?.time, now.timeIntervalSince(s.at) < 120 { return s.value }
+        let v = computeShares(now); shares = (minutes.last?.time, now, v); return v
+    }
+    private var shares: (key: Date?, at: Date, value: [(low: Double, share: Double)])?
+    private func computeShares(_ now: Date) -> [(low: Double, share: Double)] {
+        let src = Array(minutes[Self.index(minutes, now.addingTimeInterval(-86400))...]) + pending
         var c: [Int: Double] = [:]
         for s in src { c[Int(max(40, min(104, s.temp)) / 5), default: 0] += 1 }
         let total = max(1, c.values.reduce(0, +))
@@ -95,13 +110,17 @@ final class HistoryStore {
     }
     /// 每天每小时的最高温度；没有数据的格子不出现。
     func hourly(calendar: Calendar = .current) -> [Date: Double] {
-        var out: [Date: Double] = [:]
-        for s in minutes + pending {
-            guard let h = calendar.dateInterval(of: .hour, for: s.time)?.start else { continue }
-            out[h] = max(out[h] ?? 0, s.peak)
+        func put(_ s: Sample, _ out: inout [Date: Double]) {
+            if let h = calendar.dateInterval(of: .hour, for: s.time)?.start { out[h] = max(out[h] ?? 0, s.peak) }
         }
+        // 算过的小时留着，只补新的几分钟；7 天有一万条，不必每次重算。
+        for s in minutes[Self.index(minutes, hoursUpTo.addingTimeInterval(0.001))...] { put(s, &hours); hoursUpTo = s.time }
+        if let first = minutes.first?.time, hours.count > 24 * 8 { hours = hours.filter { $0.key > first.addingTimeInterval(-3600) } }
+        var out = hours
+        for s in pending { put(s, &out) }
         return out
     }
+    private var hours: [Date: Double] = [:], hoursUpTo = Date.distantPast
 }
 
 struct HeatEvent: Codable, Identifiable, Equatable {

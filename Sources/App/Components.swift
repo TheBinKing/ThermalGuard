@@ -67,14 +67,14 @@ struct TempGauge: View {
             Ticks(lit: Int(((t - lo) / (hi - lo) * Double(count - 1)).rounded()), mark: (hot - lo) / (hi - lo), count: count, lo: lo, hi: hi).equatable()
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 1) {
-                    Text(temp.map { "\(Int($0.rounded()))" } ?? "--").font(.figure(62, .semibold)).contentTransition(.numericText())
+                    Text(temp.map { "\(Int($0.rounded()))" } ?? "--").font(.figure(62, .semibold))
                     Text("°C").font(.figure(18, .medium)).foregroundStyle(.secondary).padding(.top, 12)
                 }.offset(x: 9)
                 if let temp {
                     let l = HeatLevel(temp)
                     HStack(spacing: 5) { Image(systemName: l.icon).foregroundStyle(Ink.temp(temp)); Text(l.word) }.font(.system(size: 13, weight: .medium))
                 }
-            }.animation(.snappy(duration: 0.3), value: Int(t.rounded()))
+            }
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement().accessibilityLabel("芯片温度 \(Int(t)) 度，\(HeatLevel(t).word)")
@@ -173,7 +173,7 @@ struct AppIcon: View {
     let path: String, size: CGFloat
     var body: some View {
         Group {
-            if path.contains(".app/") || path.hasSuffix(".app") { Image(nsImage: path == Bundle.main.bundlePath ? NSApp.applicationIconImage : Processes.icon(path)).resizable().interpolation(.high) } else {
+            if path.contains(".app/") || path.hasSuffix(".app") { Image(nsImage: Processes.icon(path)).resizable().interpolation(.high) } else {
                 RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).fill(LinearGradient(colors: [adaptive(0xA9AEB8, 0x5A606B), adaptive(0x868C97, 0x3D424B)], startPoint: .top, endPoint: .bottom))
                     .overlay { Image(systemName: path.hasPrefix("/System") || path.hasPrefix("/usr/libexec") || path.hasPrefix("/usr/sbin") ? "gearshape.fill" : "terminal.fill").font(.system(size: size * 0.46, weight: .medium)).foregroundStyle(.white) }
                     .padding(size * 0.07)

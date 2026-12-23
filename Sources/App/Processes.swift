@@ -13,50 +13,100 @@ struct AppLoad: Identifiable {
 }
 
 enum Processes {
-    private struct Previous { var at: Date; var cpu: [pid_t: Double]; var energy: [pid_t: Double] }
-    private static var previous: Previous?
+    // 自己名下的进程直接问内核，很省；别的用户（系统）的进程只有 ps 读得到，要另起一个进程，所以隔久一点才问一次。
+    private struct Mark { var at: Date; var cpu: [pid_t: Double]; var energy: [pid_t: Double] }
+    private static var mine: Mark?, others: Mark?
+    private static var othersCache: [String: AppLoad] = [:]
+    private static var paths: [pid_t: (start: UInt64, path: String)] = [:]
     private static var names: [String: String] = [:]
+    static let othersEvery = 12.0
+    private static let tick: Double = { var b = mach_timebase_info(); mach_timebase_info(&b); return Double(b.numer) / Double(b.denom) / 1e9 }()
 
     static func sample() -> [AppLoad] {
+        let now = Date(), gap = mine.map { now.timeIntervalSince($0.at) } ?? 0, usable = gap > 1 && gap < 120
+        if gap > 0, gap <= 1 { return [] }   // 刚采过，间隔太短算不准
+        var next = Mark(at: now, cpu: [:], energy: [:]), apps: [String: AppLoad] = [:], alive: [pid_t: (start: UInt64, path: String)] = [:]
+        for pid in ownPids() {
+            guard let u = usage(pid), u.info.ri_proc_exit_abstime == 0 else { continue }
+            let path: String
+            if let c = paths[pid], c.start == u.info.ri_proc_start_abstime { path = c.path } else { guard let p = pathOf(pid) else { continue }; path = p }
+            alive[pid] = (u.info.ri_proc_start_abstime, path)
+            next.cpu[pid] = u.secs; next.energy[pid] = u.joules
+            let key = appKey(path)
+            var a = apps[key] ?? AppLoad(id: key, name: displayName(key), system: isSystem(path))
+            // 上次没见过的进程就是这段时间新起的，累计值全部算进来，短命进程才不会漏。
+            if usable, let prev = mine {
+                a.cpu += max(0, u.secs - (prev.cpu[pid] ?? 0)) / gap * 100
+                a.watts = (a.watts ?? 0) + max(0, u.joules - (prev.energy[pid] ?? 0)) / gap
+            }
+            a.cpuSeconds += u.secs; a.pids.append(pid)
+            apps[key] = a
+        }
+        paths = alive; mine = next
+        if !usable || now.timeIntervalSince(others?.at ?? .distantPast) >= othersEvery - 0.5 { sampleOthers(now, &apps, first: !usable) }
+        for (k, o) in othersCache {
+            guard var a = apps[k] else { apps[k] = o; continue }
+            a.cpu += o.cpu; a.cpuSeconds += o.cpuSeconds; a.pids += o.pids; apps[k] = a
+        }
+        return Array(apps.values)
+    }
+    /// first：刚开始统计，还没有上一次可比，先用 ps 给的近似占用垫上，列表不会空着。
+    private static func sampleOthers(_ now: Date, _ apps: inout [String: AppLoad], first: Bool) {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         p.arguments = ["-axo", "pid=,uid=,pcpu=,time=,comm="]
         p.environment = ["LC_ALL": "en_US.UTF-8"]
         p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return [] }
+        guard (try? p.run()) != nil else { return }
         let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         p.waitUntilExit()
-        let now = Date(), me = getuid()
-        let gap = previous.map { now.timeIntervalSince($0.at) } ?? 0
-        let usable = gap > 1 && gap < 120
-        var next = Previous(at: now, cpu: [:], energy: [:]), apps: [String: AppLoad] = [:]
+        let me = getuid(), gap = others.map { now.timeIntervalSince($0.at) } ?? 0, usable = gap > 1 && gap < 120
+        var next = Mark(at: now, cpu: [:], energy: [:]), out: [String: AppLoad] = [:]
         for line in text.split(separator: "\n") {
             let f = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
-            guard f.count == 5, let pid = pid_t(f[0]), pid != p.processIdentifier, let uid = UInt32(f[1]), let pc = Double(f[2]) else { continue }
+            guard f.count == 5, let pid = pid_t(f[0]), pid != p.processIdentifier, let uid = UInt32(f[1]) else { continue }
+            if uid == me {
+                if first, let c = paths[pid] { apps[appKey(c.path)]?.cpu += Double(f[2]) ?? 0 }
+                continue
+            }
             let secs = f[3].split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
-            let path = f[4].trimmingCharacters(in: .whitespaces), key = appKey(path)
+            let key = appKey(f[4].trimmingCharacters(in: .whitespaces))
             next.cpu[pid] = secs
-            let joules = energy(pid)
-            if let j = joules { next.energy[pid] = j }
-            let system = uid != me || ["/System/", "/usr/", "/sbin/", "/Library/Apple/"].contains(where: path.hasPrefix)
-            var a = apps[key] ?? AppLoad(id: key, name: displayName(key), system: system)
-            // 上次没见过的进程就是这段时间新起的，累计值全部算进来，短命进程才不会漏。
-            if usable, let prev = previous {
-                a.cpu += max(0, secs - (prev.cpu[pid] ?? 0)) / gap * 100
-                if let j = joules { a.watts = (a.watts ?? 0) + max(0, j - (prev.energy[pid] ?? (prev.cpu[pid] == nil ? 0 : j))) / gap }
-            } else { a.cpu += pc }
+            var a = out[key] ?? AppLoad(id: key, name: displayName(key), system: true)
+            if usable, let prev = others { a.cpu += max(0, secs - (prev.cpu[pid] ?? 0)) / gap * 100 } else { a.cpu += Double(f[2]) ?? 0 }
             a.cpuSeconds += secs; a.pids.append(pid)
-            apps[key] = a
+            out[key] = a
         }
-        previous = next
-        return Array(apps.values)
+        others = next; othersCache = out
+    }
+    private static func isSystem(_ path: String) -> Bool { ["/System/", "/usr/", "/sbin/", "/bin/", "/Library/Apple/"].contains(where: path.hasPrefix) }
+    private static func ownPids() -> [pid_t] {
+        let type = UInt32(PROC_UID_ONLY), bytes = proc_listpids(type, getuid(), nil, 0)
+        guard bytes > 0 else { return [] }
+        var a = [pid_t](repeating: 0, count: Int(bytes) / MemoryLayout<pid_t>.size + 64)
+        let n = proc_listpids(type, getuid(), &a, Int32(a.count * MemoryLayout<pid_t>.size))
+        return a.prefix(max(0, Int(n)) / MemoryLayout<pid_t>.size).filter { $0 > 0 }
+    }
+    private static func pathOf(_ pid: pid_t) -> String? {
+        var b = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &b, UInt32(b.count)) > 0 ? String(cString: b) : nil
+    }
+    /// 累计 CPU 秒数和耗电（焦耳，只含 CPU 部分）。
+    private static func usage(_ pid: pid_t) -> (info: rusage_info_v6, secs: Double, joules: Double)? {
+        var info = rusage_info_v6()
+        let r = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
+        }
+        return r == 0 ? (info, Double(info.ri_user_time + info.ri_system_time) * tick, Double(info.ri_energy_nj) / 1e9) : nil
     }
 
     static func appKey(_ path: String) -> String {
         if let r = path.range(of: ".app/") { return String(path[..<r.lowerBound]) + ".app" }
         return path
     }
+    private static let namesLock = NSLock()   // 后台统计和界面都会来取名字，不加锁会偶发闪退
     static func displayName(_ key: String) -> String {
+        namesLock.lock(); defer { namesLock.unlock() }
         if let n = names[key] { return n }
         var n = (key as NSString).lastPathComponent
         if let plain = plainNames[n] { n = "\(plain)（\(n)）" }
@@ -73,15 +123,18 @@ enum Processes {
         "mediaanalysisd": "照片分析", "photoanalysisd": "照片分析", "fileproviderd": "网盘文件同步", "bird": "iCloud 同步", "cloudd": "iCloud 同步",
         "airportd": "无线网络", "sysmond": "系统监视", "coreaudiod": "声音", "com.apple.WebKit.WebContent": "网页内容", "backupd": "时间机器备份", "launchd": "系统总管",
     ]
-    static func icon(_ key: String) -> NSImage { NSWorkspace.shared.icon(forFile: key) }
-
-    /// 进程累计耗电（焦耳），只含 CPU 部分。
-    private static func energy(_ pid: pid_t) -> Double? {
-        var info = rusage_info_v6()
-        let r = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
-        }
-        return r == 0 ? Double(info.ri_energy_nj) / 1e9 : nil
+    /// 图标缩到够用的 64 像素并留着：系统给的原图有好几种尺寸，每次重取又慢又占内存。
+    @MainActor private static var icons: [String: NSImage] = [:]
+    @MainActor static func icon(_ key: String) -> NSImage {
+        if let i = icons[key] { return i }
+        let px = 64, src = key == Bundle.main.bundlePath ? NSApp.applicationIconImage! : NSWorkspace.shared.icon(forFile: key)
+        guard let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let c = NSGraphicsContext(bitmapImageRep: r) else { return src }
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = c; c.imageInterpolation = .high
+        src.draw(in: NSRect(x: 0, y: 0, width: px, height: px))
+        NSGraphicsContext.restoreGraphicsState()
+        let out = NSImage(size: NSSize(width: 32, height: 32)); out.addRepresentation(r)
+        icons[key] = out; return out
     }
 
     // 与 `taskpolicy -b/-B -p <pid>` 同一机制：放到后台档，主要跑在能效核上，随时可以恢复。

@@ -19,7 +19,7 @@ struct Advice: Identifiable {
 
 @MainActor
 final class Monitor: ObservableObject {
-    // 数据每 2 秒变一次；界面没打开时不通知 SwiftUI，省掉无谓的重绘。
+    // 界面看得见时 2 秒采一次，看不见时 5 秒一次，且不通知 SwiftUI，省掉无谓的重绘。
     private(set) var temp: Double?
     private(set) var reading: TempReading?
     private(set) var watts: Double?
@@ -54,7 +54,8 @@ final class Monitor: ObservableObject {
     private let dataDir: URL?
     private var smooth = Governor(), lastTick = Date(), tickCount = 0
     private var timer: Timer?, generation = 0
-    private var viewers = 0
+    private var viewers = 0, appsAt = Date.distantPast, iFanAt = Date.distantPast
+    private var sampler: (() -> Void)?
     private var slowed: Set<String> = []          // 当前因为过热被临时降速的程序
     private var culpritLoad: [String: Double] = [:]
     private var pushAfterInstall = false
@@ -84,8 +85,14 @@ final class Monitor: ObservableObject {
     // MARK: 采样
 
     var visible: Bool { viewers > 0 }
-    func appear() { viewers += 1; refreshApps(); objectWillChange.send() }
-    func disappear() { viewers = max(0, viewers - 1) }
+    func appear() { viewers += 1; if viewers == 1 { retime(); sampler?(); refreshApps() }; objectWillChange.send() }
+    func disappear() { viewers = max(0, viewers - 1); if viewers == 0 { retime() } }
+    private func retime() {
+        guard let fire = sampler else { return }
+        timer?.invalidate()
+        let t = Timer(timeInterval: visible ? 2 : 5, repeats: true) { _ in Task { @MainActor in fire() } }
+        t.tolerance = visible ? 0.3 : 1; RunLoop.main.add(t, forMode: .common); timer = t
+    }
     private func publish() { if visible { objectWillChange.send() } }
 
     func start() {
@@ -109,10 +116,7 @@ final class Monitor: ObservableObject {
                 Task { @MainActor in self.otherControls = manual && d?.holding != true; self.apply(t, w, r, d, gen) }
             }
         }
-        fire()
-        let t = Timer(timeInterval: 2, repeats: true) { _ in Task { @MainActor in fire() } }
-        t.tolerance = 0.3; RunLoop.main.add(t, forMode: .common); timer = t
-        refreshApps()
+        sampler = fire; fire(); retime(); refreshApps()
     }
 
     private func apply(_ t: TempReading?, _ w: Double?, _ r: [Double], _ d: DaemonStatus?, _ gen: Int) {
@@ -125,12 +129,13 @@ final class Monitor: ObservableObject {
         if let s = smooth.smoothed, let t { history.add(Sample(time: time, temp: s, peak: t.hottest, rpm: meanRPM, watts: w ?? 0)); track(s, t) }
         if let t { trail.append(Trail(cpu: t.cpuHot, gpu: t.gpuHot ?? 0, ssd: t.ssd ?? 0, battery: t.battery ?? 0, watts: w ?? 0, rpm: meanRPM)); if trail.count > 120 { trail.removeFirst(trail.count - 120) } }
         lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        installed = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/\(Paths.label).plist")
-        iFanRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.better365.iFanOffline").isEmpty
+        installed = daemon != nil || FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/\(Paths.label).plist")
+        if visible, time.timeIntervalSince(iFanAt) > 9 { iFanAt = time; iFanRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.better365.iFanOffline").isEmpty }
         if pushAfterInstall, daemon != nil { pushAfterInstall = false; send(draft) }
         tickCount += 1
-        // 看着界面或正在过热时 4 秒一次；否则只在有降速规则时 30 秒补一次。
-        if tickCount % 2 == 0, visible || hot { refreshApps() } else if !policies.isEmpty, tickCount % 15 == 0 { refreshApps() }
+        // 统计程序占用：看着界面 4 秒一次，正在过热 10 秒一次，有降速规则 30 秒一次，其余不统计。
+        let every = visible ? 4.0 : hot ? 10 : policies.isEmpty ? .infinity : 30
+        if time.timeIntervalSince(appsAt) >= every - 0.6 { refreshApps() }
         publish(); onUpdate?()
     }
 
@@ -179,9 +184,10 @@ final class Monitor: ObservableObject {
     // MARK: 发热程序
 
     func refreshApps() {
+        appsAt = Date()
         worker.async {
             let all = Processes.sample().sorted { $0.cpu > $1.cpu }
-            Task { @MainActor in self.received(all) }
+            if !all.isEmpty { Task { @MainActor in self.received(all) } }
         }
     }
     private func received(_ all: [AppLoad]) {

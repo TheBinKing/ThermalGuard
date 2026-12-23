@@ -7,7 +7,7 @@ struct HistoryCharts: View {
     @State var span: Span = .tenMin
     var body: some View {
         let step = [.tenMin: 6.0, .hour: 20, .day: 60, .week: 300][span]!
-        ChartPair(m: m, span: span, now: m.now, hotLine: m.hotLine, beat: Int(m.now.timeIntervalSince1970 / step), empty: m.history.series(span, now: m.now).isEmpty) { span = $0 }.equatable()
+        ChartPair(m: m, span: span, now: m.now, hotLine: m.hotLine, beat: Int(m.now.timeIntervalSince1970 / step), empty: m.history.isEmpty) { span = $0 }.equatable()
     }
 }
 

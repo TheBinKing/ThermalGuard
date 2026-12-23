@@ -159,7 +159,7 @@ struct FanView: NSViewRepresentable {
 final class FanLayerView: NSView {
     // 叶片和轴心预先画成两张图，转动时系统只需旋转图片，不用每帧重算遮罩和渐变。
     private let spinner = CALayer(), hub = CALayer()
-    private var speed = -1.0, drawn = CGSize.zero
+    private var speed = 0.0, drawn = CGSize.zero
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layer?.addSublayer(spinner); layer?.addSublayer(hub) }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -171,7 +171,6 @@ final class FanLayerView: NSView {
         let px = CGSize(width: (s * scale).rounded(), height: scale)
         if px != drawn, s > 0 { drawn = px; spinner.contents = Self.image(px.width, Self.blades); hub.contents = Self.image(px.width, Self.cap) }
         CATransaction.commit()
-        if spinner.animation(forKey: "spin") == nil { spin() }
     }
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private static func gray(_ v: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: v * 0.96, green: v * 0.98, blue: min(1, v * 1.05), alpha: a) }
@@ -199,18 +198,34 @@ final class FanLayerView: NSView {
         c.restoreGState()
         c.setStrokeColor(CGColor(gray: 1, alpha: 0.18)); c.setLineWidth(max(1, r * 0.015)); c.strokeEllipse(in: box)
     }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { spin() } }
+    // 转动的画面会让系统显示进程多占近一成 CPU，所以只在窗口处于前台时转；
+    // 切到别的程序、开着低功耗或“减少动态效果”时停在当前角度，转速数字照常更新。
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let c = NotificationCenter.default; c.removeObserver(self)
+        guard let w = window else { return }
+        for n in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] { c.addObserver(self, selector: #selector(refresh), name: n, object: w) }
+        c.addObserver(self, selector: #selector(refresh), name: .NSProcessInfoPowerStateDidChange, object: nil)
+        refresh()
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    @objc private func refresh() { DispatchQueue.main.async { [weak self] in self?.spin() } }
     private func spin() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = 0; a.toValue = -2 * Double.pi; a.duration = 1; a.repeatCount = .infinity; a.isRemovedOnCompletion = false
-        a.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
-        spinner.add(a, forKey: "spin")
+        let go = speed > 0 && window?.isKeyWindow == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let angle = (spinner.presentation() ?? spinner).value(forKeyPath: "transform.rotation.z") as? Double ?? 0
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        spinner.removeAnimation(forKey: "spin")
+        spinner.setValue(angle, forKeyPath: "transform.rotation.z")   // 从当前角度接着转或停住，不跳
+        if go {
+            let a = CABasicAnimation(keyPath: "transform.rotation.z")
+            a.fromValue = angle; a.toValue = angle - 2 * Double.pi; a.duration = 1 / speed; a.repeatCount = .infinity
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            spinner.add(a, forKey: "spin")
+        }
+        CATransaction.commit()
     }
     func setSpeed(_ v: Double) {
-        guard abs(v - speed) > 0.02 else { return }
-        speed = v
-        // 改速度时接着当前角度走，不跳。
-        spinner.timeOffset = spinner.convertTime(CACurrentMediaTime(), from: nil); spinner.beginTime = CACurrentMediaTime(); spinner.speed = Float(v)
+        guard abs(v - speed) > 0.05 || (v == 0) != (speed == 0) else { return }
+        speed = v; spin()
     }
 }

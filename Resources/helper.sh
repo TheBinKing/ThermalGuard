@@ -1,0 +1,49 @@
+#!/bin/bash
+# 以 root 运行：安装或卸载风扇控制组件。由程序里的按钮调用，也可以手动 sudo 执行。
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+LABEL=local.thermalguard.daemon
+BIN=/Library/PrivilegedHelperTools/$LABEL
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+STATE="/Library/Application Support/ThermalGuard"
+[ "$(id -u)" = 0 ] || { echo "需要管理员权限" >&2; exit 1; }
+
+stop() {  # 正常停止会让守护进程先把风扇交还系统
+  launchctl bootout "system/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 50); do launchctl print "system/$LABEL" >/dev/null 2>&1 || return 0; sleep 0.1; done
+}
+
+case "${1:-}" in
+install)
+  OWNER="${2:?缺少用户 ID}"
+  [[ "$OWNER" =~ ^[0-9]+$ ]] || { echo "用户 ID 不合法" >&2; exit 1; }
+  SRC="$(cd "$(dirname "$0")/../MacOS" && pwd)/thermalguardd"
+  stop
+  install -d -o root -g wheel -m 1755 /Library/PrivilegedHelperTools
+  install -d -o root -g wheel -m 755 "$STATE"
+  install -o root -g wheel -m 755 "$SRC" "$BIN"
+  echo "$OWNER" > "$STATE/owner"; chmod 644 "$STATE/owner"
+  cat > "$PLIST" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$BIN</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>3</integer>
+  <key>StandardOutPath</key><string>$STATE/daemon.log</string>
+  <key>StandardErrorPath</key><string>$STATE/daemon.log</string>
+</dict></plist>
+P
+  chown root:wheel "$PLIST"; chmod 644 "$PLIST"
+  launchctl bootstrap system "$PLIST"
+  echo "已安装" ;;
+uninstall)
+  stop
+  rm -f "$PLIST" "$BIN" /var/run/thermalguard.sock
+  rm -f "$STATE/owner" "$STATE/config.json" "$STATE/holding" "$STATE/daemon.log"
+  rmdir "$STATE" 2>/dev/null || true
+  echo "已卸载" ;;
+*) echo "用法: helper.sh install <用户ID> | uninstall" >&2; exit 2 ;;
+esac

@@ -1,0 +1,11 @@
+#!/bin/bash
+# 把程序放进“应用程序”并打开。不需要管理员密码；风扇控制组件在程序里点按钮安装。
+set -euo pipefail
+cd "$(dirname "$0")"
+[ -d build/ThermalGuard.app ] || ./build.sh
+DEST=/Applications/ThermalGuard.app
+pkill -x ThermalGuard 2>/dev/null && sleep 1 || true
+rm -rf "$DEST"
+cp -R build/ThermalGuard.app "$DEST"
+open "$DEST"
+echo "已安装到 $DEST，看菜单栏右上角的温度图标"

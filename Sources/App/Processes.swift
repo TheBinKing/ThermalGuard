@@ -4,7 +4,7 @@ import Foundation
 /// All processes of one app, combined.
 struct AppLoad: Identifiable {
     let id: String          // Path of the outermost .app, or the executable path when there is none
-    let name: String
+    var name: String { Processes.displayName(id) }   // Looked up when shown, so it follows the interface language
     let system: Bool        // Part of macOS or owned by another user; throttling is not offered
     var cpu = 0.0           // 100 = one full core
     var watts: Double?      // Readable only for the user's own processes
@@ -33,7 +33,7 @@ enum Processes {
             alive[pid] = (u.info.ri_proc_start_abstime, path)
             next.cpu[pid] = u.secs; next.energy[pid] = u.joules
             let key = appKey(path)
-            var a = apps[key] ?? AppLoad(id: key, name: displayName(key), system: isSystem(path))
+            var a = apps[key] ?? AppLoad(id: key, system: isSystem(path))
             // A process not seen last time started during this interval. Count its full total, or short-lived processes would be missed.
             if usable, let prev = mine {
                 a.cpu += max(0, u.secs - (prev.cpu[pid] ?? 0)) / gap * 100
@@ -72,7 +72,7 @@ enum Processes {
             let secs = f[3].split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
             let key = appKey(f[4].trimmingCharacters(in: .whitespaces))
             next.cpu[pid] = secs
-            var a = out[key] ?? AppLoad(id: key, name: displayName(key), system: true)
+            var a = out[key] ?? AppLoad(id: key, system: true)
             if usable, let prev = others { a.cpu += max(0, secs - (prev.cpu[pid] ?? 0)) / gap * 100 } else { a.cpu += Double(f[2]) ?? 0 }
             a.cpuSeconds += secs; a.pids.append(pid)
             out[key] = a
@@ -83,7 +83,7 @@ enum Processes {
     /// Every entry uses this app's own process ID. Throttling skips the app itself, so no other process can be affected.
     static func demo() -> [AppLoad] {
         func app(_ path: String, _ cpu: Double, _ watts: Double?, _ hours: Double, _ n: Int, system: Bool = false) -> AppLoad {
-            AppLoad(id: path, name: displayName(path), system: system, cpu: cpu, watts: watts, cpuSeconds: hours * 3600, pids: Array(repeating: getpid(), count: n))
+            AppLoad(id: path, system: system, cpu: cpu, watts: watts, cpuSeconds: hours * 3600, pids: Array(repeating: getpid(), count: n))
         }
         return [app("/System/Applications/Utilities/Terminal.app", 146, 6.8, 1.6, 9), app("/System/Cryptexes/App/System/Applications/Safari.app", 58, 2.4, 3.2, 14),
                 app("/System/Library/PrivateFrameworks/MediaAnalysis.framework/mediaanalysisd", 41, 1.7, 0.9, 1, system: true), app("/System/Applications/Photos.app", 23, 1.0, 0.5, 3),
@@ -121,19 +121,23 @@ enum Processes {
         namesLock.lock(); defer { namesLock.unlock() }
         if let n = names[key] { return n }
         var n = (key as NSString).lastPathComponent
-        if let plain = plainNames[n] { n = "\(plain)（\(n)）" }
+        // Overheating events saved before 3.3 hold a name instead of a path, such as "照片分析（mediaanalysisd）".
+        if !key.hasPrefix("/"), n.hasSuffix("）"), let i = n.lastIndex(of: "（") { n = String(n[n.index(after: i)...].dropLast()) }
+        if let plain = plainNames[n] { n = L("\(plain.zh)（\(n)）", "\(plain.en) (\(n))") }
         if key.hasSuffix(".app") {
-            n = FileManager.default.displayName(atPath: key)
+            // The file name is the app's own, untranslated name.
+            if !Lang.english { n = FileManager.default.displayName(atPath: key) }
             if n.hasSuffix(".app") { n = String(n.dropLast(4)) }
         }
         names[key] = n
         return n
     }
+    static func forgetNames() { namesLock.lock(); names = [:]; namesLock.unlock() }
     /// Readable names for common system processes.
-    private static let plainNames = [
-        "WindowServer": "屏幕显示", "mds_stores": "聚焦搜索索引", "mds": "聚焦搜索索引", "mdworker_shared": "聚焦搜索索引", "mdbulkimport": "聚焦搜索索引",
-        "mediaanalysisd": "照片分析", "photoanalysisd": "照片分析", "fileproviderd": "网盘文件同步", "bird": "iCloud 同步", "cloudd": "iCloud 同步",
-        "airportd": "无线网络", "sysmond": "系统监视", "coreaudiod": "声音", "com.apple.WebKit.WebContent": "网页内容", "backupd": "时间机器备份", "launchd": "系统总管",
+    private static let plainNames: [String: (zh: String, en: String)] = [
+        "WindowServer": ("屏幕显示", "Display"), "mds_stores": ("聚焦搜索索引", "Spotlight indexing"), "mds": ("聚焦搜索索引", "Spotlight indexing"), "mdworker_shared": ("聚焦搜索索引", "Spotlight indexing"), "mdbulkimport": ("聚焦搜索索引", "Spotlight indexing"),
+        "mediaanalysisd": ("照片分析", "Photo analysis"), "photoanalysisd": ("照片分析", "Photo analysis"), "fileproviderd": ("网盘文件同步", "Cloud file sync"), "bird": ("iCloud 同步", "iCloud sync"), "cloudd": ("iCloud 同步", "iCloud sync"),
+        "airportd": ("无线网络", "Wi-Fi"), "sysmond": ("系统监视", "System monitoring"), "coreaudiod": ("声音", "Audio"), "com.apple.WebKit.WebContent": ("网页内容", "Web content"), "backupd": ("时间机器备份", "Time Machine backup"), "launchd": ("系统总管", "System launcher"),
     ]
     /// Icons are scaled to the 64 pixels needed and cached. System icons carry several sizes; fetching them every time is slow and uses more memory.
     @MainActor private static var icons: [String: NSImage] = [:]

@@ -5,11 +5,12 @@ import UserNotifications
 enum Policy: String, CaseIterable, Identifiable {
     case none, whenHot, always
     var id: String { rawValue }
-    var title: String { [.none: "不限制", .whenHot: "过热时降速", .always: "一直降速"][self]! }
+    var title: String { [.none: L("不限制", "No Limit"), .whenHot: L("过热时降速", "Throttle When Hot"), .always: L("一直降速", "Always Throttle")][self]! }
 }
 enum MenuBarStyle: String, CaseIterable, Identifiable {
     case temp = "温度", tempFan = "温度和转速", tempPower = "温度和功耗", icon = "只有图标"
-    var id: String { rawValue }
+    var id: String { rawValue }   // Raw values are saved in settings and must not change
+    var title: String { L(rawValue, [.temp: "Temperature", .tempFan: "Temperature and Fan Speed", .tempPower: "Temperature and Power", .icon: "Icon Only"][self]!) }
 }
 
 struct Advice: Identifiable {
@@ -33,12 +34,13 @@ final class Monitor: ObservableObject {
     struct Trail { var cpu: Double, gpu: Double, ssd: Double, battery: Double, watts: Double, rpm: Double }
     private(set) var trail: [Trail] = []
     private(set) var look: Look
+    private(set) var lang: Lang
     private(set) var otherControls = false   // The fans are in manual mode, but not set by us
     private(set) var iFanRunning = false, installed = false, busy = false
     private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private(set) var message: String?
     let history: HistoryStore
-    var onUpdate: (() -> Void)?
+    var onUpdate: (() -> Void)?, onLanguage: (() -> Void)?
 
     // Settings
     private let store: UserDefaults
@@ -72,6 +74,7 @@ final class Monitor: ObservableObject {
         notify = store.bool(forKey: "notify")
         style = MenuBarStyle(rawValue: store.string(forKey: "menuStyle") ?? "") ?? .temp
         look = Look(rawValue: store.string(forKey: "look") ?? "") ?? .dark
+        lang = Lang(rawValue: store.string(forKey: "language") ?? "") ?? .system; lang.apply()
         policies = (store.dictionary(forKey: "policies") as? [String: String] ?? [:]).compactMapValues(Policy.init)
         custom = Preset.balanced.curve
         if let d = store.data(forKey: "customCurve"), let c = try? JSONDecoder().decode([CurvePoint].self, from: d),
@@ -99,7 +102,7 @@ final class Monitor: ObservableObject {
     func start() {
         let path = socketPath
         worker.async {
-            guard let smc = SMC() else { Task { @MainActor in self.message = "读不到温度传感器"; self.publish() }; return }
+            guard let smc = SMC() else { Task { @MainActor in self.message = L("读不到温度传感器", "Cannot read the temperature sensors"); self.publish() }; return }
             let sensors = TempSensors(smc), n = Int(smc.number("FNum") ?? 0)
             let limits = (0..<n).map { FanLimits(min: smc.number("F\($0)Mn") ?? 0, max: smc.number("F\($0)Mx") ?? 0) }
             Task { @MainActor in self.limits = limits; self.schedule(smc, sensors, n, path) }
@@ -183,8 +186,8 @@ final class Monitor: ObservableObject {
     }
     private func alert(_ t: Double) {
         let c = UNMutableNotificationContent()
-        c.title = "电脑过热：\(Int(t))°C"
-        c.body = fanPct.map { $0 < 60 } ?? true ? "风扇现在 \(Int(meanRPM)) 转，还没全力转起来。" : "风扇已经在全力散热。"
+        c.title = L("电脑过热：\(Int(t))°C", "Your Mac is overheating: \(Int(t))°C")
+        c.body = fanPct.map { $0 < 60 } ?? true ? L("风扇现在 \(Int(meanRPM)) 转，还没全力转起来。", "The fans are at \(Int(meanRPM)) RPM and not yet at full power.") : L("风扇已经在全力散热。", "The fans are already working hard.")
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "hot", content: c, trigger: nil))
     }
 
@@ -200,7 +203,7 @@ final class Monitor: ObservableObject {
     private func received(_ all: [AppLoad]) {
         apps = all
         if hot {
-            for a in all.prefix(8) where a.cpu > 10 { culpritLoad[a.name, default: 0] += a.cpu }
+            for a in all.prefix(8) where a.cpu > 10 { culpritLoad[a.id, default: 0] += a.cpu }
             events[events.count - 1].culprits = culpritLoad.sorted { $0.value > $1.value }.prefix(3).map(\.key)
         }
         var pids: [pid_t] = []
@@ -260,20 +263,21 @@ final class Monitor: ObservableObject {
     var advice: [Advice] {
         var out: [Advice] = []
         if daemon == nil, !installed { 
-            let text = otherControls ? "风扇正被\(iFanRunning ? " iFan " : "别的程序")锁在固定转速。退出它，再装上控制组件，就能按温度自动调速。" : "风扇由系统控制，热起来才慢慢加速。装上控制组件，就能按温度提前加速。"
-            out.append(.init(id: "install", text: text, button: "安装…", action: .install))
+            let text = otherControls ? L("风扇正被\(iFanRunning ? " iFan " : "别的程序")锁在固定转速。退出它，再装上控制组件，就能按温度自动调速。", "\(iFanRunning ? "iFan" : "Another app") is holding the fans at a fixed speed. Quit it and install fan control to have the speed follow temperature.")
+                : L("风扇由系统控制，热起来才慢慢加速。装上控制组件，就能按温度提前加速。", "macOS controls the fans and speeds them up only once the chip is hot. Install fan control to start cooling earlier.")
+            out.append(.init(id: "install", text: text, button: L("安装…", "Install…"), action: .install))
         }
-        else if outdated { out.append(.init(id: "update", text: "控制组件没有响应或版本较旧，请重新安装。", button: "重新安装…", action: .install)) }
+        else if outdated { out.append(.init(id: "update", text: L("控制组件没有响应或版本较旧，请重新安装。", "The fan control component is not responding or is out of date. Please reinstall it."), button: L("重新安装…", "Reinstall…"), action: .install)) }
         if let d = daemon {
-            if let e = d.error { out.append(.init(id: "error", text: e, button: nil, action: .none)) }
-            if d.conflict { out.append(.init(id: "conflict", text: "有别的程序正在改风扇转速\(iFanRunning ? "，多半是 iFan，请退出它。" : "。")", button: nil, action: .none)) }
-            else if iFanRunning, d.config.mode != .auto { out.append(.init(id: "ifan", text: "iFan 也开着，两边会抢风扇，建议退出 iFan。", button: nil, action: .none)) }
-            if d.emergency { out.append(.init(id: "emergency", text: "芯片过热，已强制全速，降到 88°C 以下恢复。", button: nil, action: .none)) }
-            else if d.config.mode == .auto, hot { out.append(.init(id: "curve", text: "正在过热，系统自动加速偏慢。", button: "换成温控曲线", action: .curve)) }
+            if let e = d.error { out.append(.init(id: "error", text: componentError(e), button: nil, action: .none)) }
+            if d.conflict { out.append(.init(id: "conflict", text: L("有别的程序正在改风扇转速\(iFanRunning ? "，多半是 iFan，请退出它。" : "。")", "Another app is changing the fan speed\(iFanRunning ? ", most likely iFan. Please quit it." : ".")"), button: nil, action: .none)) }
+            else if iFanRunning, d.config.mode != .auto { out.append(.init(id: "ifan", text: L("iFan 也开着，两边会抢风扇，建议退出 iFan。", "iFan is running too and will compete for the fans. Consider quitting it."), button: nil, action: .none)) }
+            if d.emergency { out.append(.init(id: "emergency", text: L("芯片过热，已强制全速，降到 88°C 以下恢复。", "The chip is overheating. The fans run at full speed until it is below 88°C."), button: nil, action: .none)) }
+            else if d.config.mode == .auto, hot { out.append(.init(id: "curve", text: L("正在过热，系统自动加速偏慢。", "The chip is overheating and macOS is slow to speed up the fans."), button: L("换成温控曲线", "Use Curve"), action: .curve)) }
         }
         let up = ProcessInfo.processInfo.systemUptime
         if let a = apps.filter({ !$0.system && policies[$0.id] == nil && $0.cpuSeconds > 7200 && $0.cpuSeconds > up * 0.25 }).max(by: { $0.cpuSeconds < $1.cpuSeconds }) {
-            out.append(.init(id: "slow", text: "\(a.name) 累计用了 \(duration(a.cpuSeconds)) CPU，是长期发热源。", button: "给它降速", action: .slow(a.id)))
+            out.append(.init(id: "slow", text: L("\(a.name) 累计用了 \(duration(a.cpuSeconds)) CPU，是长期发热源。", "\(a.name) has used \(duration(a.cpuSeconds)) of CPU time and is a long-running heat source."), button: L("给它降速", "Throttle"), action: .slow(a.id)))
         }
         return out
     }
@@ -290,13 +294,19 @@ final class Monitor: ObservableObject {
 
     func setHotLine(_ v: Double) { hotLine = v; store.set(v, forKey: "hotLine"); objectWillChange.send() }
     func setLook(_ l: Look) { look = l; store.set(l.rawValue, forKey: "look"); NSApp.appearance = l.appearance; objectWillChange.send() }
+    func setLang(_ l: Lang) {
+        lang = l; store.set(l.rawValue, forKey: "language"); l.apply(); Processes.forgetNames(); message = nil
+        // Text that macOS itself provides, such as standard menu items, follows from the next launch.
+        if l == .system { store.removeObject(forKey: "AppleLanguages") } else { store.set([l == .en ? "en" : "zh-Hans"], forKey: "AppleLanguages") }
+        objectWillChange.send(); onLanguage?()
+    }
     func setStyle(_ s: MenuBarStyle) { style = s; store.set(s.rawValue, forKey: "menuStyle"); objectWillChange.send(); onUpdate?() }
     func setNotify(_ on: Bool) {
         guard on else { notify = false; store.set(false, forKey: "notify"); objectWillChange.send(); return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { ok, _ in
             Task { @MainActor in
                 self.notify = ok; self.store.set(ok, forKey: "notify")
-                self.message = ok ? nil : "系统没有允许通知。可以在“系统设置 → 通知”里打开散热管家。"
+                self.message = ok ? nil : L("系统没有允许通知。可以在“系统设置 → 通知”里打开散热管家。", "Notifications are not allowed. Turn on ThermalGuard in System Settings → Notifications.")
                 self.objectWillChange.send()
             }
         }
@@ -314,7 +324,7 @@ final class Monitor: ObservableObject {
 
     /// Shows the macOS administrator password prompt. The password goes only to macOS; this app never sees it.
     func helper(_ action: String) {
-        guard let script = Bundle.main.path(forResource: "helper", ofType: "sh") else { say("程序包不完整"); return }
+        guard let script = Bundle.main.path(forResource: "helper", ofType: "sh") else { say(L("程序包不完整", "The app is incomplete. Please download it again.")); return }
         busy = true; message = nil; objectWillChange.send()
         let uid = String(getuid()), fresh = !installed
         DispatchQueue.global().async {
@@ -322,7 +332,7 @@ final class Monitor: ObservableObject {
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             p.arguments = ["-e", "on run a", "-e",
                 "do shell script \"/bin/bash \" & quoted form of item 1 of a & \" \" & item 2 of a & \" \" & item 3 of a with administrator privileges with prompt (item 4 of a)",
-                "-e", "end run", script, action, uid, action == "install" ? "散热管家要安装风扇控制组件。" : "散热管家要卸载风扇控制组件。"]
+                "-e", "end run", script, action, uid, action == "install" ? L("散热管家要安装风扇控制组件。", "ThermalGuard wants to install the fan control component.") : L("散热管家要卸载风扇控制组件。", "ThermalGuard wants to remove the fan control component.")]
             p.standardError = err; p.standardOutput = FileHandle.nullDevice
             var text = "", ok = false
             if (try? p.run()) != nil {
@@ -332,7 +342,7 @@ final class Monitor: ObservableObject {
             Task { @MainActor in
                 self.busy = false; self.tickCount = 0
                 if ok, action == "install", fresh { self.pushAfterInstall = true }   // On first install, apply the mode already chosen in the app
-                if !ok { self.message = text.contains("-128") ? "已取消" : "操作失败：\(text.trimmingCharacters(in: .whitespacesAndNewlines))" }
+                if !ok { self.message = text.contains("-128") ? L("已取消", "Canceled") : L("操作失败：", "Something went wrong: ") + text.trimmingCharacters(in: .whitespacesAndNewlines) }
                 self.objectWillChange.send()
             }
         }
@@ -352,12 +362,13 @@ final class Monitor: ObservableObject {
         }
         history.seed(s)
         trail = (0..<60).map { i in let v = 64 + 9 * sin(Double(i) / 7) + Double.random(in: -3...3, using: &r); return Trail(cpu: v, gpu: v - 7, ssd: 36 + Double(i) / 30, battery: 31, watts: 20 + (v - 55) * 1.1, rpm: max(0, (v - 50) * 95)) }
-        events = [(-52.0, 95.0, 106.0, 1356.0, 2730.0, 85.0, ["终端", "照片分析"]), (-20.0, 41.0, 101.0, 1810.0, 3455.0, 71.0, ["Safari", "终端"]), (-1.2, 140.0, 110.0, 1350.0, 3731.0, 86.0, ["终端"])]
+        let terminal = "/System/Applications/Utilities/Terminal.app", safari = "/System/Cryptexes/App/System/Applications/Safari.app", photos = "/System/Library/PrivateFrameworks/MediaAnalysis.framework/mediaanalysisd"
+        events = [(-52.0, 95.0, 106.0, 1356.0, 2730.0, 85.0, [terminal, photos]), (-20.0, 41.0, 101.0, 1810.0, 3455.0, 71.0, [safari, terminal]), (-1.2, 140.0, 110.0, 1350.0, 3731.0, 86.0, [terminal])]
             .map { HeatEvent(start: Date().addingTimeInterval($0.0 * 3600), end: Date().addingTimeInterval($0.0 * 3600 + $0.1), peak: $0.2, startRPM: $0.3, maxRPM: $0.4, maxWatts: $0.5, culprits: $0.6) }
     }
 }
 
 func duration(_ s: Double) -> String {
-    if s >= 3600 { return String(format: s >= 36000 ? "%.0f 小时" : "%.1f 小时", s / 3600) }
-    return s >= 60 ? "\(Int(s / 60)) 分钟" : "\(Int(s)) 秒"
+    if s >= 3600 { return String(format: s >= 36000 ? "%.0f" : "%.1f", s / 3600) + L(" 小时", " h") }
+    return s >= 60 ? "\(Int(s / 60))" + L(" 分钟", " min") : "\(Int(s))" + L(" 秒", " s")
 }

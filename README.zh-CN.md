@@ -2,14 +2,14 @@
 <h1 align="center">散热管家 ThermalGuard</h1>
 <p align="center"><b>为 Apple 芯片 Mac 打造的散热管理工具</b><br>看清热从哪来，赶在升温前散热，管住发热的程序。</p>
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
-<p align="center">macOS 14 及以上 · Apple 芯片 · 带风扇的 Mac · 当前版本 3.2.1</p>
+<p align="center">macOS 14 及以上 · Apple 芯片 · 带风扇的 Mac · 当前版本 3.3</p>
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/overview.png">
-  <img src="docs/images/overview-dark.png" alt="总览页：温度刻度盘、机身透视图、各部位读数、温度走势和发热排行">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/zh-CN/overview.png">
+  <img src="docs/images/zh-CN/overview-dark.png" alt="总览页：温度刻度盘、机身透视图、各部位读数、温度走势和发热排行">
 </picture>
 
-> 截图使用演示数据。
+> 截图使用演示数据。界面支持简体中文和英文。
 
 ## 产品简介
 
@@ -34,11 +34,11 @@ macOS 会让电脑保持在安全范围内，但风扇往往要等芯片已经�
 - **走势图**：温度和转速，可看 10 分钟、1 小时、24 小时或 7 天。
 - **菜单栏常驻**：显示哪些读数由你选；点开就是精简面板，不用打开主窗口也能看状态、换风扇模式。
 
-<p align="center"><img src="docs/images/panel-dark.png" width="240" alt="菜单栏面板：芯片温度、风扇、功耗、风扇模式和发热排行"></p>
+<p align="center"><img src="docs/images/zh-CN/panel-dark.png" width="240" alt="菜单栏面板：芯片温度、风扇、功耗、风扇模式和发热排行"></p>
 
 ### 控制：让散热跟着温度走
 
-<img src="docs/images/curve-dark.png" alt="风扇曲线页：预设、当前温度和各温度停留时间">
+<img src="docs/images/zh-CN/curve-dark.png" alt="风扇曲线页：预设、当前温度和各温度停留时间">
 
 - **三种模式**：交给系统、按温度曲线、锁定全速。
 - **三套预设加自定义**：安静、均衡、强冷，也可以拖动圆点或输入数值，调出自己的曲线。
@@ -48,7 +48,7 @@ macOS 会让电脑保持在安全范围内，但风扇往往要等芯片已经�
 
 ### 管理：每个程序的发热和耗电
 
-<img src="docs/images/apps-dark.png" alt="发热程序页：CPU 占用、耗电、累计用时和处理方式">
+<img src="docs/images/zh-CN/apps-dark.png" alt="发热程序页：CPU 占用、耗电、累计用时和处理方式">
 
 - **以程序为单位**：自动合并同一个程序的所有进程，可按 CPU 占用、耗电或累计用时排序。
 - **功耗去向**：最耗电的几个程序各用了多少，屏幕、系统和其他部件又用了多少。
@@ -57,7 +57,7 @@ macOS 会让电脑保持在安全范围内，但风扇往往要等芯片已经�
 
 ### 回看：历史、提醒和建议
 
-<img src="docs/images/history-dark.png" alt="历史页：24 小时走势、7 天每小时最高温度和过热记录">
+<img src="docs/images/zh-CN/history-dark.png" alt="历史页：24 小时走势、7 天每小时最高温度和过热记录">
 
 - **7 天热力图**：每小时的最高温度，哪些时段总是偏热一眼就能看出来。
 - **过热记录**：每次过热的最高温度、持续时间、最忙的程序、风扇反应和最高功耗。
@@ -69,6 +69,7 @@ macOS 会让电脑保持在安全范围内，但风扇往往要等芯片已经�
 - **出错先交还**：风扇控制遇到任何问题，都会把风扇交还系统，详见[安全设计](#安全设计)。
 - **保护隐私**：不联网，没有账号、统计和广告，数据只留在本机。
 - **占用很低**：待在菜单栏时 CPU 约 0.1%，详见[资源占用](#资源占用)。
+- **中英双语**：随时切换简体中文和英文，也可以跟随系统语言。
 - **原生体验**：用 Swift 和 SwiftUI 编写，支持浅色和深色主题。
 
 ## 适用机型
@@ -87,12 +88,18 @@ macOS 会让电脑保持在安全范围内，但风扇往往要等芯片已经�
 
 ### 安装
 
-1. 在 [Releases](../../releases) 下载 `ThermalGuard-3.2.1.dmg`，打开后把 ThermalGuard 拖进“应用程序”。
+1. 在 [Releases](../../releases) 下载 `ThermalGuard-3.3.dmg`，打开后把 ThermalGuard 拖进“应用程序”。
 2. 第一次打开会被 macOS 拦住，因为还没有苹果的开发者签名。到“系统设置 → 隐私与安全性”，点“仍要打开”。
 3. 先退出 iFan、Macs Fan Control、TG Pro 之类的风扇软件，否则两边会抢风扇。
 4. 需要控制风扇的话，在主窗口点“安装…”，在系统弹出的窗口里输入管理员密码，随后自动启用你选好的曲线，默认是“均衡”。
 
 第 4 步可以跳过。监控、历史、提醒和程序降速都不需要它；调风扇和切换低功耗模式需要。
+
+### 选择语言
+
+默认跟随系统：系统是中文就显示简体中文，其他语言显示英文。想自己选，打开“设置 → 外观 → 语言 / Language”，点一下立刻生效，不用重启。
+
+快捷键：⌘1–⌘4 切换页面，⌘, 打开设置。
 
 ### 从源码编译
 
@@ -132,8 +139,6 @@ macOS 会让电脑保持在安全范围内，但风扇往往要等芯片已经�
 ```
 
 模式有 `auto`、`curve`、`full`；预设有 `quiet`、`balanced`、`cool`。
-
-快捷键：⌘1–⌘4 切换页面，⌘, 打开设置。
 
 ## 安全设计
 

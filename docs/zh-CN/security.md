@@ -18,7 +18,7 @@
 ## 数据
 
 - 不联网，没有统计、账号和广告。
-- 温度历史和过热记录只存在本机的 `~/Library/Application Support/ThermalGuard`。过热记录里有当时最耗 CPU 的程序名。
+- 温度历史和过热记录只存在本机的 `~/Library/Application Support/ThermalGuard`。过热记录里有当时最耗 CPU 的程序的位置；如果程序放在个人文件夹里，位置中会带有你的账户名。
 - 组件的设置和日志在 `/Library/Application Support/ThermalGuard`。
 
 提交问题时如果要附日志或截图，请先看一眼里面有没有不想公开的内容，比如装了哪些软件。

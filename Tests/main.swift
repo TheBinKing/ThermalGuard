@@ -58,7 +58,7 @@ check(g.step(temp: 58, dt: 2, config: cfg(.curve)) == .release, "small rise afte
 var back = false; for _ in 0..<10 { if pct(g.step(temp: 80, dt: 2, config: cfg(.curve), current: 5)) != nil { back = true } }
 check(back && !g.resting, "takes over again when hot")
 g = Governor(); for _ in 0..<100 { _ = g.step(temp: 40, dt: 2, config: cfg(.curve, .cool)) }
-check(!g.resting && g.pct == 20, "Max Cooling does not start at 0%, so it never releases")
+check(!g.resting && g.pct == 20, "Cool does not start at 0%, so it never releases")
 // History storage
 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tg-\(UUID().uuidString)")
 try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -77,4 +77,22 @@ try! "bad line\n1,2\n\(Int(base.timeIntervalSince1970)),70,80,1000,20\nnan,1,1,1
 check(HistoryStore(file: file, now: end).minutes.count == 1, "history with bad lines still opens")
 check(HistoryStore(file: file, now: end.addingTimeInterval(8 * 86400)).minutes.isEmpty, "records older than 7 days are removed")
 try? FileManager.default.removeItem(at: dir)
+// Interface language
+func chinese(_ s: String) -> Bool { s.unicodeScalars.contains { (0x3000...0x9fff).contains($0.value) || (0xff00...0xffef).contains($0.value) } }
+let retry = "，风扇已交还系统。一分钟后自动再试。"
+let badCurves: [[CurvePoint]] = [[], [.init(temp: 200, pct: 0), .init(temp: 90, pct: 100)], [.init(temp: 80, pct: 0), .init(temp: 60, pct: 100)], [.init(temp: 60, pct: 0), .init(temp: 99, pct: 100)]]
+let errors = ["无法写入状态目录", "交还风扇失败，会继续重试", "切换低功耗模式失败", "未知命令", "等了 40 秒系统仍没让出风扇" + retry, "系统不肯让出风扇" + retry, "写第 2 个风扇的转速被拒" + retry]
+    + badCurves.compactMap { FanConfig(mode: .curve, preset: "x", curve: $0).problem() }
+Lang.en.apply()
+check(L("中", "en") == "en" && !errors.map(componentError).contains(where: chinese) && errors.count == 11, "every component error has an English version")
+check(componentError(errors[4]).contains("40 seconds") && componentError(errors[6]).contains("fan 2"), "numbers in component errors are kept")
+check(!(Preset.all.flatMap { [$0.title, $0.summary] } + Span.allCases.map(\.title)).contains(where: chinese), "presets and time spans have English names")
+let day = Date(timeIntervalSince1970: 1_700_000_000), english = day.text(.dateTime.month().day())
+Lang.zh.apply()
+check(!chinese(english) && chinese(day.text(.dateTime.month().day())), "dates follow the interface language")
+check(errors.allSatisfy { componentError($0) == $0 } && Preset.quiet.title == "安静", "Chinese text is unchanged")
+UserDefaults.standard.set(["en"], forKey: "AppleLanguages"); Lang.system.apply(); let followsEn = Lang.english
+UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages"); Lang.system.apply(); let followsZh = !Lang.english
+UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+check(followsEn && followsZh, "Match System follows the preferred language")
 print(failures == 0 ? "All tests passed" : "\(failures) failed"); exit(failures == 0 ? 0 : 1)

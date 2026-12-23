@@ -2,14 +2,14 @@
 <h1 align="center">ThermalGuard</h1>
 <p align="center"><b>Thermal management for Apple silicon Macs</b><br>See where the heat comes from, cool down before it builds up, and keep demanding apps in check.</p>
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
-<p align="center">macOS 14 or later · Apple silicon · Macs with fans · Version 3.2.1</p>
+<p align="center">macOS 14 or later · Apple silicon · Macs with fans · Version 3.3</p>
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/overview.png">
   <img src="docs/images/overview-dark.png" alt="Overview: temperature gauge, internals view, component readings, trends and top heat sources">
 </picture>
 
-> Screenshots use demo data. The app interface is currently in Simplified Chinese; see the [interface guide](#interface-guide) for English names.
+> Screenshots use demo data. The interface is available in English and Simplified Chinese.
 
 ## Overview
 
@@ -41,7 +41,7 @@ ThermalGuard covers the full cycle in one native app: **monitor** the whole mach
 <img src="docs/images/curve-dark.png" alt="Fan curve editor with presets, live temperature and time spent at each temperature">
 
 - **Three modes**: leave the fans to macOS, follow a temperature curve, or run at full speed.
-- **Three presets** (Quiet, Balanced, Max Cooling) and a **custom curve** you shape by dragging points or entering exact values.
+- **Three presets** (Quiet, Balanced, Cool) and a **custom curve** you shape by dragging points or entering exact values.
 - **Tuning based on your own usage**: the editor shows the current temperature and how long the chip spent at each temperature over the last 24 hours, so you can adjust the range that matters.
 - **Smooth response**: fast to ramp up, gradual to slow down, without constant changes in fan noise.
 - **Always on**: your fan mode keeps working after you quit the app.
@@ -52,7 +52,7 @@ ThermalGuard covers the full cycle in one native app: **monitor** the whole mach
 
 - **App-level view**: helper processes are grouped under the app they belong to and can be ranked by CPU load, power or accumulated CPU time.
 - **Power breakdown**: see how much goes to your top apps and how much to the display, system and other components.
-- **Per-app policy**: *No limit*, *Throttle when hot* or *Always throttle*. Throttled apps run mainly on the efficiency cores. They slow down but stay open, and return to normal when the limit is lifted.
+- **Per-app policy**: *No Limit*, *Throttle When Hot* or *Always Throttle*. Throttled apps run mainly on the efficiency cores. They slow down but stay open, and return to normal when the limit is lifted.
 - **Low Power Mode** can be switched from the same app when the whole Mac needs to run cooler.
 
 ### Review: history, alerts and advice
@@ -69,6 +69,7 @@ ThermalGuard covers the full cycle in one native app: **monitor** the whole mach
 - **Fails safe**: if anything goes wrong with fan control, the fans go back to macOS. See [Safety](#safety).
 - **Private**: no network access, accounts, analytics or ads. Your data stays on your Mac.
 - **Lightweight**: about 0.1% CPU while it sits in the menu bar. See [Resource use](#resource-use).
+- **Bilingual**: switch between English and Simplified Chinese at any time, or let ThermalGuard match your Mac.
 - **Native**: built with Swift and SwiftUI, with light and dark themes.
 
 ## Compatibility
@@ -87,12 +88,18 @@ See [Known issues](docs/known-issues.md) for details.
 
 ### Install
 
-1. Download `ThermalGuard-3.2.1.dmg` from [Releases](../../releases), open it and drag ThermalGuard to Applications.
+1. Download `ThermalGuard-3.3.dmg` from [Releases](../../releases), open it and drag ThermalGuard to Applications.
 2. macOS blocks the first launch because the app is not yet signed with an Apple Developer ID. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. Quit other fan utilities such as iFan, Macs Fan Control or TG Pro. Two apps cannot share the fans.
-4. To enable fan control, click **安装…** (Install) in the main window and enter an administrator password in the macOS prompt. The curve selected in the app, Balanced by default, starts right away.
+4. To enable fan control, click **Install…** in the main window and enter an administrator password in the macOS prompt. The curve selected in the app, Balanced by default, starts right away.
 
 Step 4 is optional. Monitoring, history, alerts and per-app throttling work without it; fan control and the Low Power Mode switch need it.
+
+### Choose a language
+
+ThermalGuard follows the language of your Mac: Simplified Chinese if the system is in Chinese, English otherwise. To choose one yourself, open **Settings → Appearance → 语言 / Language**. The interface changes right away, with no restart.
+
+Shortcuts: ⌘1–⌘4 switch pages and ⌘, opens Settings.
 
 ### Build from source
 
@@ -111,9 +118,9 @@ This builds the app, copies it to Applications and opens it.
 | **System** | macOS controls the fans | Everyday light use |
 | **Curve: Quiet** | Ramps up from 70°C, full speed at 95°C | Meetings, reading, quiet rooms |
 | **Curve: Balanced** | Ramps up from 60°C, full speed at 92°C | Daily work (recommended) |
-| **Curve: Max Cooling** | Starts at 20%, ramps up from 50°C, full speed at 85°C | Long, heavy workloads |
+| **Curve: Cool** | Starts at 20%, ramps up from 50°C, full speed at 85°C | Long, heavy workloads |
 | **Curve: Custom** | Your own points, reaching full speed by 95°C at the latest | Fine-tuning |
-| **Full speed** | Maximum speed at all times | Short bursts of extreme load |
+| **Full Speed** | Maximum speed at all times | Short bursts of extreme load |
 
 With a curve that starts at 0%, the fans go back to macOS after a minute of cool running so they can stop completely. ThermalGuard takes over again when the chip warms up.
 
@@ -132,21 +139,6 @@ Fan modes can also be scripted:
 ```
 
 Modes are `auto`, `curve` and `full`. Presets are `quiet`, `balanced` and `cool`.
-
-## Interface guide
-
-| In the app | English | What it covers |
-|---|---|---|
-| 总览 | Overview | Live temperature, internals view, trends, top heat sources, advice |
-| 发热程序 | Apps | CPU load, power and throttling policy for each app |
-| 历史 | History | 7-day trends, hourly heat map, overheating log |
-| 风扇曲线 | Fan curve | Presets and custom curve |
-| 设置 | Settings | Theme, menu bar readout, launch at login, alerts, Low Power Mode, fan control component |
-| 系统自动 / 温控曲线 / 全速 | System / Curve / Full speed | Fan modes |
-| 安静 / 均衡 / 强冷 / 自定义 | Quiet / Balanced / Max Cooling / Custom | Fan curves |
-| 不限制 / 过热时降速 / 一直降速 | No limit / Throttle when hot / Always throttle | App policies |
-
-Shortcuts: ⌘1–⌘4 switch pages and ⌘, opens Settings.
 
 ## Safety
 
@@ -173,7 +165,7 @@ The fan control component uses another 0.3% or so.
 
 ## Uninstall
 
-1. Open **设置** (Settings) and click **卸载…** (Uninstall) to remove the fan control component.
+1. Open **Settings** and click **Uninstall…** to remove the fan control component.
 2. Quit ThermalGuard and move it to the Trash.
 
 **Keep this order.** If you delete the app first, the component keeps running in the background.

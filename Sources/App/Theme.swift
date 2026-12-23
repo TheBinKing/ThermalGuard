@@ -49,10 +49,10 @@ struct HeatLevel {
     let word: String, icon: String
     init(_ t: Double) {
         switch t {
-        case ..<70: (word, icon) = ("正常", "thermometer.low")
-        case ..<85: (word, icon) = ("偏热", "thermometer.medium")
-        case ..<95: (word, icon) = ("很热", "thermometer.high")
-        default: (word, icon) = ("过热", "exclamationmark.triangle.fill")
+        case ..<70: (word, icon) = (L("正常", "Normal"), "thermometer.low")
+        case ..<85: (word, icon) = (L("偏热", "Warm"), "thermometer.medium")
+        case ..<95: (word, icon) = (L("很热", "Hot"), "thermometer.high")
+        default: (word, icon) = (L("过热", "Overheating"), "exclamationmark.triangle.fill")
         }
     }
 }
@@ -64,6 +64,7 @@ extension Font {
 
 enum Look: String, CaseIterable, Identifiable {
     case dark = "深色", light = "浅色", system = "跟随系统"
-    var id: String { rawValue }
+    var id: String { rawValue }   // Raw values are saved in settings and must not change
+    var title: String { L(rawValue, [.dark: "Dark", .light: "Light", .system: "Match System"][self]!) }
     var appearance: NSAppearance? { self == .system ? nil : NSAppearance(named: self == .dark ? .darkAqua : .aqua) }
 }

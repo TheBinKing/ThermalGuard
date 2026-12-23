@@ -23,15 +23,15 @@ struct Overview: View {
     private var metrics: some View {
         let t = m.trail, l = m.limits.first
         return HStack(spacing: 0) {
-            Metric(name: "CPU 最热处", value: m.reading.map { "\(Int($0.cpuHot.rounded()))" }, unit: "°C", data: t.map(\.cpu), range: 35...108, color: Ink.temp)
+            Metric(name: L("CPU 最热处", "CPU Hotspot"), value: m.reading.map { "\(Int($0.cpuHot.rounded()))" }, unit: "°C", data: t.map(\.cpu), range: 35...108, color: Ink.temp)
             Hair(vertical: true)
-            Metric(name: "GPU 最热处", value: m.reading?.gpuHot.map { "\(Int($0.rounded()))" }, unit: "°C", data: t.map(\.gpu), range: 35...108, color: Ink.temp)
+            Metric(name: L("GPU 最热处", "GPU Hotspot"), value: m.reading?.gpuHot.map { "\(Int($0.rounded()))" }, unit: "°C", data: t.map(\.gpu), range: 35...108, color: Ink.temp)
             Hair(vertical: true)
-            Metric(name: "硬盘", value: m.reading?.ssd.map { "\(Int($0.rounded()))" }, unit: "°C", data: t.map(\.ssd), range: 20...80, color: Ink.temp)
+            Metric(name: L("硬盘", "SSD"), value: m.reading?.ssd.map { "\(Int($0.rounded()))" }, unit: "°C", data: t.map(\.ssd), range: 20...80, color: Ink.temp)
             Hair(vertical: true)
-            Metric(name: "整机功耗", value: m.watts.map { "\(Int($0.rounded()))" }, unit: "W", data: t.map(\.watts), range: 0...110, color: { _ in Color.primary.opacity(0.45) })
+            Metric(name: L("整机功耗", "System Power"), value: m.watts.map { "\(Int($0.rounded()))" }, unit: "W", data: t.map(\.watts), range: 0...110, color: { _ in Color.primary.opacity(0.45) })
             Hair(vertical: true)
-            Metric(name: "风扇", value: m.meanRPM < 100 ? "停转" : "\(Int(m.meanRPM.rounded()))", unit: m.meanRPM < 100 ? "" : "转/分", data: t.map(\.rpm), range: 0...(l?.max ?? 5777), color: { _ in Ink.fan })
+            Metric(name: L("风扇", "Fans"), value: m.meanRPM < 100 ? L("停转", "Stopped") : "\(Int(m.meanRPM.rounded()))", unit: m.meanRPM < 100 ? "" : L("转/分", "RPM"), data: t.map(\.rpm), range: 0...(l?.max ?? 5777), color: { _ in Ink.fan })
         }
     }
 }
@@ -57,7 +57,7 @@ struct TopApps: View {
     let count: Int
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack { Heading("谁在发热", "flame"); Spacer(); Text("CPU").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary) }
+            HStack { Heading(L("谁在发热", "Top Heat Sources"), "flame"); Spacer(); Text("CPU").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary) }
             let list = Array(m.apps.prefix(count)), top = max(100, list.first?.cpu ?? 100)
             ForEach(list) { a in
                 HStack(spacing: 9) {
@@ -65,7 +65,7 @@ struct TopApps: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
                             Text(a.name).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                            if m.isSlowed(a.id) { Image(systemName: "tortoise.fill").font(.system(size: 9)).foregroundStyle(Ink.good).help("已降速") }
+                            if m.isSlowed(a.id) { Image(systemName: "tortoise.fill").font(.system(size: 9)).foregroundStyle(Ink.good).help(L("已降速", "Throttled")) }
                             Spacer(minLength: 4)
                             Text(verbatim: "\(Int(a.cpu.rounded()))%").font(.figure(12)).foregroundStyle(.secondary)
                         }
@@ -73,7 +73,7 @@ struct TopApps: View {
                     }
                 }.contentShape(Rectangle()).contextMenu {
                     if !a.system { ForEach(Policy.allCases) { p in Button(p.title) { m.setPolicy(a.id, p) } } }
-                }.help(a.system ? "系统程序" : "右键可以设置降速")
+                }.help(a.system ? L("系统程序", "System process") : L("右键可以设置降速", "Right-click to throttle"))
             }
             Spacer(minLength: 0)
         }

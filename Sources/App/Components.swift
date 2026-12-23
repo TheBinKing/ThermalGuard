@@ -77,7 +77,7 @@ struct TempGauge: View {
             }
         }
         .aspectRatio(1, contentMode: .fit)
-        .accessibilityElement().accessibilityLabel("芯片温度 \(Int(t)) 度，\(HeatLevel(t).word)")
+        .accessibilityElement().accessibilityLabel(L("芯片温度 \(Int(t)) 度，\(HeatLevel(t).word)", "Chip temperature \(Int(t)) degrees, \(HeatLevel(t).word)"))
     }
     private struct Ticks: View, Equatable {
         let lit: Int, mark: Double, count: Int, lo: Double, hi: Double
@@ -151,7 +151,7 @@ struct AdviceStrip: View {
                 if let b = a.button { Button(b) { m.perform(a.action) }.controlSize(.small).disabled(m.busy) }
                 if list.count > 1 {
                     Button { index = (min(index, list.count - 1) + 1) % list.count } label: { HStack(spacing: 3) { Text("\(min(index, list.count - 1) + 1)/\(list.count)").font(.figure(11)); Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)) } }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("下一条建议")
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help(L("下一条建议", "Next suggestion"))
                 }
             }.font(.system(size: 12)).padding(.horizontal, 20).padding(.vertical, 9).background(Ink.warning.opacity(0.09), ignoresSafeAreaEdges: []).overlay(alignment: .bottom) { Hair() }
         }
@@ -163,11 +163,11 @@ struct ModeSegments: View {
     @ObservedObject var m: Monitor
     var fill = false
     var body: some View {
-        Segments(items: [FanMode.auto, .curve, .full], title: { [.auto: "系统自动", .curve: "温控曲线", .full: "全速"][$0]! }, selection: m.config.mode, tinted: true, fill: fill) { m.setMode($0) }
-            .disabled(m.daemon == nil).help(m.daemon == nil ? "装上控制组件后才能切换" : "风扇模式")
+        Segments(items: [FanMode.auto, .curve, .full], title: { [.auto: L("系统自动", "System"), .curve: L("温控曲线", "Curve"), .full: L("全速", "Full Speed")][$0]! }, selection: m.config.mode, tinted: true, fill: fill) { m.setMode($0) }
+            .disabled(m.daemon == nil).help(m.daemon == nil ? L("装上控制组件后才能切换", "Install fan control to switch modes") : L("风扇模式", "Fan mode"))
     }
 }
-func presetName(_ id: String) -> String { Preset.all.first { $0.id == id }?.name ?? "自定义" }
+func presetName(_ id: String) -> String { Preset.all.first { $0.id == id }?.title ?? L("自定义", "Custom") }
 
 struct AppIcon: View {
     let path: String, size: CGFloat

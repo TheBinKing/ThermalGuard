@@ -2,13 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>local.thermalguard</string>
-  <key>CFBundleName</key><string>散热管家</string>
-  <key>CFBundleDisplayName</key><string>散热管家</string>
+  <key>CFBundleName</key><string>ThermalGuard</string>
+  <key>CFBundleDisplayName</key><string>ThermalGuard</string>
   <key>CFBundleExecutable</key><string>ThermalGuard</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>3.2.1</string>
+  <key>CFBundleShortVersionString</key><string>3.3</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSUIElement</key><true/>

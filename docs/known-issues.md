@@ -24,10 +24,12 @@ English · [简体中文](zh-CN/known-issues.md)
 8. If the app crashes, throttled apps stay throttled until they are restarted.
 9. The component's log has no size limit.
 10. The Low Power Mode switch applies to both battery and power adapter, and overrides an "Only on Battery" setting.
+11. After you switch languages, the app name next to the Apple menu changes the next time ThermalGuard opens. macOS reads it only at launch.
+12. The component's log and its command-line messages are in Chinese. Messages shown in the app follow the selected language.
 
 ## Not available yet
 
-English interface, first-run guide, automatic updates and full VoiceOver support.
+First-run guide, automatic updates and full VoiceOver support.
 
 ## Not yet verified on hardware
 

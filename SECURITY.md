@@ -18,7 +18,7 @@ The administrator password is collected by the macOS authorization prompt during
 ## Data
 
 - No network access, analytics, accounts or ads.
-- Temperature history and the overheating log are stored only on this Mac, in `~/Library/Application Support/ThermalGuard`. The log includes the names of the busiest apps at the time.
+- Temperature history and the overheating log are stored only on this Mac, in `~/Library/Application Support/ThermalGuard`. The log includes the locations of the busiest apps at the time. For apps inside your home folder, the location contains your account name.
 - The component keeps its settings and log in `/Library/Application Support/ThermalGuard`.
 
 Before attaching a log or screenshot to an issue, check it for anything you would rather keep private, such as which apps you have installed.

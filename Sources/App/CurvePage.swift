@@ -8,8 +8,8 @@ struct CurvePage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(Preset.all) { preset($0.id, $0.name, $0.note, $0.curve); Hair(vertical: true) }
-                preset(Preset.customID, "自定义", "拖动圆点就会存到这里", m.custom)
+                ForEach(Preset.all) { preset($0.id, $0.title, $0.summary, $0.curve); Hair(vertical: true) }
+                preset(Preset.customID, L("自定义", "Custom"), L("拖动圆点就会存到这里", "Drag a point to save your own"), m.custom)
             }.frame(height: 82)
             Hair()
             HStack(spacing: 0) {
@@ -25,27 +25,28 @@ struct CurvePage: View {
 
     private var side: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Heading("此刻", "waveform.path.ecg")
+            Heading(L("此刻", "Right Now"), "waveform.path.ecg")
             let t = m.temp ?? 0, p = curvePercent(curve, at: t)
             VStack(spacing: 9) {
-                line("芯片温度", "\(Int(t.rounded()))°C", Ink.temp(t))
-                line("曲线要求", "\(Int(p.rounded()))%　\(Int(m.rpmAt(p) / 10) * 10) 转", Ink.fan)
-                line("实际转速", m.fanPct == nil ? "停转" : "\(Int(m.meanRPM.rounded())) 转", .primary)
+                line(L("芯片温度", "Chip temperature"), "\(Int(t.rounded()))°C", Ink.temp(t))
+                line(L("曲线要求", "Curve target"), "\(Int(p.rounded()))%　\(Int(m.rpmAt(p) / 10) * 10) \(L("转", "RPM"))", Ink.fan)
+                line(L("实际转速", "Actual speed"), m.fanPct == nil ? L("停转", "Stopped") : "\(Int(m.meanRPM.rounded())) \(L("转", "RPM"))", .primary)
             }
             Hair()
-            Heading("精确调整", "slider.horizontal.3")
+            Heading(L("精确调整", "Fine-Tune"), "slider.horizontal.3")
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
                 ForEach(curve.indices, id: \.self) { i in
                     GridRow {
-                        Text(["起点", "第 2 点", "第 3 点", "全速点"][min(i, 3)]).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text([L("起点", "Start"), L("第 2 点", "Point 2"), L("第 3 点", "Point 3"), L("全速点", "Full speed")][min(i, 3)]).font(.system(size: 12)).foregroundStyle(.secondary)
                         Stepper(value: bind(i, \.temp), step: 1) { Text("\(Int(curve[i].temp))°").font(.figure(13)).frame(width: 34, alignment: .trailing) }
                         Stepper(value: bind(i, \.pct), step: 5) { Text("\(Int(curve[i].pct))%").font(.figure(13)).frame(width: 38, alignment: .trailing) }.disabled(i == curve.count - 1)
                     }
                 }
             }
-            Note("0% 是最低转速 \(Int(m.rpmAt(0))) 转。从 0% 起步的曲线，凉下来一分钟后交还系统，风扇可以停转。最后一点固定全速，最晚 95°C。")
+            Note(L("0% 是最低转速 \(Int(m.rpmAt(0))) 转。从 0% 起步的曲线，凉下来一分钟后交还系统，风扇可以停转。最后一点固定全速，最晚 95°C。",
+                   "0% is the minimum speed, \(Int(m.rpmAt(0))) RPM. With a curve that starts at 0%, macOS takes over after a minute of cool running and the fans can stop. The last point is always full speed, at 95°C or below."))
             Spacer(minLength: 0)
-            if m.daemon == nil { Note("还没装控制组件，这里的选择会在安装后生效。") }
+            if m.daemon == nil { Note(L("还没装控制组件，这里的选择会在安装后生效。", "Fan control is not installed yet. Your choice here applies once it is.")) }
         }
     }
     private func line(_ n: String, _ v: String, _ c: Color) -> some View {
@@ -139,7 +140,7 @@ struct CurveEditor: View {
         return ZStack(alignment: .topLeading) {
             Path { $0.move(to: .init(x: p.x, y: plot.minY)); $0.addLine(to: .init(x: p.x, y: plot.maxY)) }.stroke(c.opacity(0.8), style: .init(lineWidth: 1.5, dash: [3, 4]))
             Circle().fill(c).frame(width: 11, height: 11).shadow(color: c, radius: 6).position(p)
-            Text("现在 \(Int(t.rounded()))°").font(.figure(11, .semibold)).foregroundStyle(c).padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(c.opacity(0.15))).fixedSize().position(x: min(p.x, plot.maxX - 30), y: 12)
+            Text(L("现在 \(Int(t.rounded()))°", "Now \(Int(t.rounded()))°")).font(.figure(11, .semibold)).foregroundStyle(c).padding(.horizontal, 8).padding(.vertical, 3).background(Capsule().fill(c.opacity(0.15))).fixedSize().position(x: min(p.x, plot.maxX - 30), y: 12)
         }
     }
 
@@ -154,7 +155,7 @@ struct CurveEditor: View {
                 Text(String(Int(rpm(v) / 10) * 10)).frame(width: Self.right - 8, alignment: .leading).position(x: r.maxX + 8 + (Self.right - 8) / 2, y: pt(40, v).y)
             }
             ForEach(Array(stride(from: 40.0, through: 100, by: 10)), id: \.self) { t in Text("\(Int(t))°").position(x: pt(t, 0).x, y: r.maxY + 24) }
-            Text("力度").position(x: 21, y: 10); Text("转/分").position(x: r.maxX + 24, y: 10)
+            Text(L("力度", "Speed")).position(x: 21, y: 10); Text(L("转/分", "RPM")).position(x: r.maxX + 24, y: 10)
         }.font(.system(size: 10)).foregroundStyle(.secondary).monospacedDigit()
     }
 
@@ -170,7 +171,7 @@ struct CurveEditor: View {
         }
         .frame(width: 32, height: 32).animation(.snappy(duration: 0.18), value: on)
         .position(pt(c.temp, c.pct))
-        .accessibilityLabel("第 \(i + 1) 个点，\(Int(c.temp)) 度时 \(Int(c.pct))%")
+        .accessibilityLabel(L("第 \(i + 1) 个点，\(Int(c.temp)) 度时 \(Int(c.pct))%", "Point \(i + 1): \(Int(c.pct))% at \(Int(c.temp)) degrees"))
     }
     private func nearest(_ l: CGPoint, _ pt: (Double, Double) -> CGPoint) -> Int? {
         curve.indices.map { i -> (Int, CGFloat) in let p = pt(curve[i].temp, curve[i].pct); return (i, hypot(p.x - l.x, p.y - l.y)) }.filter { $0.1 < 28 }.min { $0.1 < $1.1 }?.0
@@ -189,7 +190,7 @@ struct Distribution: View {
     var body: some View {
         let top = max(0.05, data.map(\.share).max() ?? 0)
         VStack(alignment: .leading, spacing: 4) {
-            Note(data.allSatisfy { $0.share == 0 } ? "再运行一会儿，这里会显示各温度停留的时间。" : "近 24 小时停在各温度的时间").padding(.leading, CurveEditor.left)
+            Note(data.allSatisfy { $0.share == 0 } ? L("再运行一会儿，这里会显示各温度停留的时间。", "Time spent at each temperature will appear here after a while.") : L("近 24 小时停在各温度的时间", "Time at each temperature, last 24 hours")).padding(.leading, CurveEditor.left)
             GeometryReader { g in
                 let w = (g.size.width - CurveEditor.left - CurveEditor.right) / 12
                 ForEach(data.prefix(12), id: \.low) { d in
@@ -200,6 +201,6 @@ struct Distribution: View {
                     }.frame(width: w - 3, height: g.size.height).offset(x: CurveEditor.left + 1.5 + w * (d.low - 40) / 5)
                 }
             }
-        }.accessibilityLabel("近 24 小时温度分布")
+        }.accessibilityLabel(L("近 24 小时温度分布", "Temperature distribution, last 24 hours"))
     }
 }

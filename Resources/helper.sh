@@ -1,13 +1,13 @@
 #!/bin/bash
 # Runs as root to install or uninstall the fan control component. Called by a button in the app; can also be run with sudo.
-# Messages stay in Chinese because the app shows them in its interface.
+# Messages are bilingual because the app shows them in its interface.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 LABEL=local.thermalguard.daemon
 BIN=/Library/PrivilegedHelperTools/$LABEL
 PLIST=/Library/LaunchDaemons/$LABEL.plist
 STATE="/Library/Application Support/ThermalGuard"
-[ "$(id -u)" = 0 ] || { echo "需要管理员权限" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "需要管理员权限 (administrator rights required)" >&2; exit 1; }
 
 stop() {  # A normal stop lets the daemon return the fans to macOS first
   launchctl bootout "system/$LABEL" 2>/dev/null || true
@@ -16,8 +16,8 @@ stop() {  # A normal stop lets the daemon return the fans to macOS first
 
 case "${1:-}" in
 install)
-  OWNER="${2:?缺少用户 ID}"
-  [[ "$OWNER" =~ ^[0-9]+$ ]] || { echo "用户 ID 不合法" >&2; exit 1; }
+  OWNER="${2:?缺少用户 ID (missing user ID)}"
+  [[ "$OWNER" =~ ^[0-9]+$ ]] || { echo "用户 ID 不合法 (invalid user ID)" >&2; exit 1; }
   SRC="$(cd "$(dirname "$0")/../MacOS" && pwd)/thermalguardd"
   stop
   install -d -o root -g wheel -m 1755 /Library/PrivilegedHelperTools
@@ -39,12 +39,12 @@ install)
 P
   chown root:wheel "$PLIST"; chmod 644 "$PLIST"
   launchctl bootstrap system "$PLIST"
-  echo "已安装" ;;
+  echo "已安装 (installed)" ;;
 uninstall)
   stop
   rm -f "$PLIST" "$BIN" /var/run/thermalguard.sock
   rm -f "$STATE/owner" "$STATE/config.json" "$STATE/holding" "$STATE/daemon.log"
   rmdir "$STATE" 2>/dev/null || true
-  echo "已卸载" ;;
-*) echo "用法: helper.sh install <用户ID> | uninstall" >&2; exit 2 ;;
+  echo "已卸载 (uninstalled)" ;;
+*) echo "用法 (usage): helper.sh install <user ID> | uninstall" >&2; exit 2 ;;
 esac

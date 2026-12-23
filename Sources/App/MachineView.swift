@@ -15,15 +15,15 @@ struct MachineView: View {
                 fan(0, 64, k); fan(1, 292, k)
                 VStack(spacing: 0) {
                     Text(verbatim: m.temp.map { "\(Int($0.rounded()))°" } ?? "--").font(.figure(16 * k, .bold))
-                    Text("芯片").font(.system(size: 7.5 * k, weight: .medium)).opacity(0.8)
+                    Text(L("芯片", "Chip")).font(.system(size: 7.5 * k, weight: .medium)).opacity(0.8)
                 }.foregroundStyle(.white).position(x: 178 * k, y: 67 * k)
-                label(m.reading?.ssd, "硬盘", 230, 98, k)
-                label(m.reading?.battery, "电池", 60, 182, k, big: true)
+                label(m.reading?.ssd, L("硬盘", "SSD"), 230, 98, k)
+                label(m.reading?.battery, L("电池", "Battery"), 60, 182, k, big: true)
             }
             .frame(width: unit.width * k, height: unit.height * k)
             .position(x: g.size.width / 2, y: g.size.height / 2)
         }
-        .accessibilityElement().accessibilityLabel("机身透视图，芯片 \(Int(m.reading?.hottest ?? 0)) 度，风扇 \(Int(m.meanRPM)) 转")
+        .accessibilityElement().accessibilityLabel(L("机身透视图，芯片 \(Int(m.reading?.hottest ?? 0)) 度，风扇 \(Int(m.meanRPM)) 转", "Internals view: chip at \(Int(m.reading?.hottest ?? 0)) degrees, fans at \(Int(m.meanRPM)) RPM"))
     }
 
     private func label(_ v: Double?, _ name: String, _ x: CGFloat, _ y: CGFloat, _ k: CGFloat, big: Bool = false) -> some View {
@@ -40,8 +40,8 @@ struct MachineView: View {
             SpeedRing(k: k, share: (min(1, r / max(1, top)) * 100).rounded() / 100).equatable().frame(width: 104 * k, height: 104 * k)
         }.position(x: x * k, y: 66 * k)
         HStack(alignment: .firstTextBaseline, spacing: 2 * k) {
-            Text(verbatim: r < 100 ? "停转" : "\(Int(r.rounded()))").font(.figure(11 * k, .semibold))
-            if r >= 100 { Text("转/分").font(.system(size: 7 * k)).opacity(0.6) }
+            Text(verbatim: r < 100 ? L("停转", "Stopped") : "\(Int(r.rounded()))").font(.figure(11 * k, .semibold))
+            if r >= 100 { Text(L("转/分", "RPM")).font(.system(size: 7 * k)).opacity(0.6) }
         }.foregroundStyle(.white.opacity(0.92)).position(x: x * k, y: 125 * k)
     }
 

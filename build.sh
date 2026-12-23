@@ -20,7 +20,7 @@ if [ ! -f Resources/AppIcon.icns ]; then
 fi
 pids=()
 swiftc "${FLAGS[@]}" Sources/Shared/*.swift Sources/Daemon/main.swift -o "$TMP/thermalguardd" & pids+=($!)
-swiftc "${FLAGS[@]}" Sources/Shared/Model.swift Sources/Shared/History.swift Tests/main.swift -o "$TMP/tests" & pids+=($!)
+swiftc "${FLAGS[@]}" Sources/Shared/Model.swift Sources/Shared/History.swift Sources/App/Lang.swift Tests/main.swift -o "$TMP/tests" & pids+=($!)
 if ls Sources/App/*.swift >/dev/null 2>&1; then
   swiftc "${FLAGS[@]}" -parse-as-library Sources/Shared/*.swift Sources/App/*.swift -o "$TMP/ThermalGuard" & pids+=($!)
 fi
@@ -29,7 +29,7 @@ for p in "${pids[@]}"; do wait "$p"; done
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TMP/ThermalGuard" "$TMP/thermalguardd" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
-cp Resources/helper.sh Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp -R Resources/helper.sh Resources/AppIcon.icns Resources/*.lproj "$APP/Contents/Resources/"
 xattr -cr "$APP"
 codesign --force -s - "$APP/Contents/MacOS/thermalguardd"
 codesign --force -s - "$APP"

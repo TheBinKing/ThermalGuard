@@ -4,6 +4,18 @@ English · [简体中文](docs/zh-CN/changelog.md)
 
 Installers for every version are on the [Releases](../../releases) page. Use the latest version; earlier ones are kept as an archive.
 
+## [3.3] - 2026-12-24
+
+### Added
+- English interface. Choose English, Simplified Chinese or Match System in Settings → Appearance. The main window, menus and menu bar panel change right away, with no restart.
+- Dates, app names, notifications and fan control messages follow the selected language.
+
+### Changed
+- The overheating log now stores each app's location instead of its name, so names can be shown in either language. Older entries are still readable.
+- The preset formerly described as "Max Cooling" is called Cool in the interface. Its curve is the same.
+
+The fan control component is unchanged. No reinstall is needed when upgrading from 3.1 or later.
+
 ## [3.2.1] - 2026-12-23
 
 ### Fixed

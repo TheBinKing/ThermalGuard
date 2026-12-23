@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         popover.behavior = .transient; popover.delegate = self
         monitor.onUpdate = { [weak self] in self?.updateTitle() }
+        monitor.onLanguage = { [weak self] in guard let self else { return }; NSApp.mainMenu = self.menu(); self.shownIcon = ""; self.updateTitle() }
         updateTitle(); monitor.start()
         if !UserDefaults.standard.bool(forKey: "opened") { UserDefaults.standard.set(true, forKey: "opened"); showWindow() }
     }
@@ -55,12 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func updateTitle() {
         guard let b = item?.button else { return }
         let t = monitor.temp, icon = t.map { HeatLevel($0).icon } ?? "thermometer.medium"
-        if icon != shownIcon { shownIcon = icon; b.image = NSImage(systemSymbolName: icon, accessibilityDescription: "芯片温度") }
+        if icon != shownIcon { shownIcon = icon; b.image = NSImage(systemSymbolName: icon, accessibilityDescription: L("芯片温度", "Chip temperature")) }
         let temp = t.map { "\(Int($0.rounded()))°" } ?? "--"
         let text: String
         switch monitor.style {
         case .temp: text = " " + temp
-        case .tempFan: text = " \(temp)  " + (monitor.meanRPM < 100 ? "停转" : "\(Int(monitor.meanRPM / 10) * 10) 转")
+        case .tempFan: text = " \(temp)  " + (monitor.meanRPM < 100 ? L("停转", "Stopped") : "\(Int(monitor.meanRPM / 10) * 10) \(L("转", "RPM"))")
         case .tempPower: text = " \(temp)  \(Int((monitor.watts ?? 0).rounded())) W"
         case .icon: text = ""
         }
@@ -107,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         host.sceneBridgingOptions = [.toolbars, .title]; host.sizingOptions = .minSize
         let w = type.init(contentViewController: host)
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]; w.toolbarStyle = .unified
-        w.title = nav.tab.rawValue; w.titlebarAppearsTransparent = true; w.titlebarSeparatorStyle = .none
+        w.title = nav.tab.title; w.titlebarAppearsTransparent = true; w.titlebarSeparatorStyle = .none
         w.setContentSize(NSSize(width: 1120, height: 760))
         return w
     }
@@ -119,15 +120,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             for (t, a, k) in items { if t == "-" { sub.addItem(.separator()) } else { sub.addItem(withTitle: t, action: a, keyEquivalent: k) } }
             i.submenu = sub; main.addItem(i)
         }
-        add("散热管家", [("隐藏散热管家", #selector(NSApplication.hide(_:)), "h"), ("-", nil, ""), ("退出散热管家", #selector(NSApplication.terminate(_:)), "q")])
-        let view = NSMenuItem(), sub = NSMenu(title: "显示")
+        add(L("散热管家", "ThermalGuard"), [(L("隐藏散热管家", "Hide ThermalGuard"), #selector(NSApplication.hide(_:)), "h"), ("-", nil, ""), (L("退出散热管家", "Quit ThermalGuard"), #selector(NSApplication.terminate(_:)), "q")])
+        let view = NSMenuItem(), sub = NSMenu(title: L("显示", "View"))
         for (i, t) in Tab.allCases.enumerated() {
-            let m = sub.addItem(withTitle: t.rawValue, action: #selector(openTab(_:)), keyEquivalent: t == .settings ? "," : "\(i + 1)"); m.tag = i; m.target = self
+            let m = sub.addItem(withTitle: t.title, action: #selector(openTab(_:)), keyEquivalent: t == .settings ? "," : "\(i + 1)"); m.tag = i; m.target = self
         }
         sub.addItem(.separator())
-        let side = sub.addItem(withTitle: "显示或隐藏侧栏", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s"); side.keyEquivalentModifierMask = [.command, .control]
+        let side = sub.addItem(withTitle: L("显示或隐藏侧栏", "Show or Hide Sidebar"), action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s"); side.keyEquivalentModifierMask = [.command, .control]
         view.submenu = sub; main.addItem(view)
-        add("窗口", [("打开主窗口", #selector(showWindow), "0"), ("最小化", #selector(NSWindow.performMiniaturize(_:)), "m"), ("关闭", #selector(NSWindow.performClose(_:)), "w")])
+        add(L("窗口", "Window"), [(L("打开主窗口", "Open Main Window"), #selector(showWindow), "0"), (L("最小化", "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"), (L("关闭", "Close"), #selector(NSWindow.performClose(_:)), "w")])
         return main
     }
 }
@@ -151,10 +152,10 @@ enum Bench {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             let a = cpu(RUSAGE_SELF), b = cpu(RUSAGE_CHILDREN), t = 24.0
             DispatchQueue.main.asyncAfter(deadline: .now() + t) {
-                print(String(format: "%@\t程序 %.2f%%\t子进程 %.2f%%\t内存 %d MB\t可见 %@", page, (cpu(RUSAGE_SELF) - a) / t * 100, (cpu(RUSAGE_CHILDREN) - b) / t * 100, footprint(), window.map { $0.occlusionState.contains(.visible) ? "是" : "否" } ?? "无窗口"))
+                print(String(format: "%@\tapp %.2f%%\tchildren %.2f%%\tmemory %d MB\tvisible %@", page, (cpu(RUSAGE_SELF) - a) / t * 100, (cpu(RUSAGE_CHILDREN) - b) / t * 100, footprint(), window.map { $0.occlusionState.contains(.visible) ? "yes" : "no" } ?? "no window"))
                 guard let w = window else { m.shutdown(); exit(0) }
                 w.close(); window = nil; m.disappear(); DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { print("\(page)\t关窗后内存 \(footprint()) MB"); m.shutdown(); exit(0) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { print("\(page)\tmemory after closing \(footprint()) MB"); m.shutdown(); exit(0) }
             }
         }
     }
@@ -168,6 +169,9 @@ enum Snapshot {
         let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
         class_replaceMethod(NSApplication.self, #selector(getter: NSApplication.isActive), imp_implementationWithBlock(yes), "B@:")
         let m = Monitor(demo: true); m.fakeApps = true; m.seedDemo(); m.appear(); m.start()
+        // --lang zh|en picks the language. --switch starts in the other one and then uses the real picker in Settings, to test live switching.
+        let args = CommandLine.arguments, lang = args.firstIndex(of: "--lang").flatMap { $0 + 1 < args.count ? Lang(rawValue: args[$0 + 1]) : nil } ?? .system
+        m.setLang(args.contains("--switch") ? (lang == .en ? .zh : .en) : lang)
         m.setPolicy("/System/Applications/Photos.app", .whenHot)
         var windows: [(String, NSWindow)] = []
         for (i, t) in Tab.allCases.enumerated() {
@@ -190,12 +194,25 @@ enum Snapshot {
             func send(_ t: NSEvent.EventType, _ q: CGPoint) {
                 if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: q.x, y: w.frame.height - q.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
             }
-            print("拖动前", m.config.preset, m.config.curve.map { "\(Int($0.temp))/\(Int($0.pct))" })
+            print("Before drag:", m.config.preset, m.config.curve.map { "\(Int($0.temp))/\(Int($0.pct))" })
             send(.leftMouseDown, a)
             for i in 1...10 { let f = CGFloat(i) / 10; DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(i)) { send(.leftMouseDragged, .init(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)) } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { send(.leftMouseUp, b) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
-                print("拖动后", m.config.preset, m.config.curve.map { "\(Int($0.temp))/\(Int($0.pct))" }); m.shutdown(); exit(0)
+                print("After drag:", m.config.preset, m.config.curve.map { "\(Int($0.temp))/\(Int($0.pct))" }); m.shutdown(); exit(0)
+            }
+        }
+        if args.contains("--switch") {
+            @MainActor func segments(_ v: NSView) -> [NSSegmentedControl] { if let c = v as? NSSegmentedControl { return [c] }; return v.subviews.flatMap { segments($0) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                for c in windows.compactMap({ $0.1.contentView }).flatMap({ segments($0) }) {
+                    let labels = (0..<c.segmentCount).map { c.label(forSegment: $0) ?? "" }
+                    guard labels.contains("English"), let i = Lang.allCases.firstIndex(of: lang) else { continue }
+                    let before = m.lang.title; c.selectedSegment = i; c.sendAction(c.action, to: c.target)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { print("Language picker: \(before) → \(m.lang.title)") }
+                    return
+                }
+                print("Language picker not found")
             }
         }
         if CommandLine.arguments.contains("--small") { for (n, w) in windows where n != "panel" { w.setContentSize(NSSize(width: 1020, height: 752)) } }
@@ -205,7 +222,7 @@ enum Snapshot {
                 NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: w)
                 if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .bestResolution]) {
                     try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name)\(dark ? "-dark" : "").png"))
-                } else { print("截图失败 \(name)") }
+                } else { print("Snapshot failed: \(name)") }
             }
             if CommandLine.arguments.contains("--drag") { drag(m) } else { m.shutdown(); exit(0) }
         }

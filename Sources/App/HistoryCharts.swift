@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-/// 上面温度、下面风扇，共用一条时间轴和一根十字线。两张图各有自己的刻度，不叠在一起。
+/// Temperature above and fan speed below, sharing one time axis and one crosshair. Each chart keeps its own scale; they are never overlaid.
 struct HistoryCharts: View {
     @ObservedObject var m: Monitor
     @State var span: Span = .tenMin
@@ -11,7 +11,7 @@ struct HistoryCharts: View {
     }
 }
 
-/// 走势每 6 秒（长跨度更久）重画一次，省电；鼠标悬停时十字线照样即时跟手。
+/// Redraws every 6 seconds (less often for longer spans) to save power. The crosshair still follows the pointer immediately.
 private struct ChartPair: View, Equatable {
     let m: Monitor, span: Span, now: Date, hotLine: Double, beat: Int, empty: Bool
     let pickSpan: (Span) -> Void

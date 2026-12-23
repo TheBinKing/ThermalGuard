@@ -1,74 +1,127 @@
-<p align="center"><img src="docs/images/icon.png" width="112" alt="散热管家图标"></p>
-<h1 align="center">散热管家 ThermalGuard</h1>
-<p align="center">Mac 菜单栏上的散热小程序：看温度，按温度调风扇，找出发热的程序并给它降速。<br>不联网，不收集数据。</p>
-<p align="center">macOS 14 及以上 · Apple 芯片 · 带风扇的 Mac · 当前版本 3.2.1</p>
+<p align="center"><img src="docs/images/icon.png" width="112" alt="ThermalGuard icon"></p>
+<h1 align="center">ThermalGuard</h1>
+<p align="center"><b>Thermal management for Apple silicon Macs</b><br>See where the heat comes from, cool down before it builds up, and keep demanding apps in check.</p>
+<p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">macOS 14 or later · Apple silicon · Macs with fans · Version 3.2.1</p>
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/overview.png">
-  <img src="docs/images/overview-dark.png" alt="总览页：温度刻度盘、机身透视图、各部位读数、温度走势和发热排行">
+  <img src="docs/images/overview-dark.png" alt="Overview: temperature gauge, internals view, component readings, trends and top heat sources">
 </picture>
 
-> 截图里的程序列表、历史和读数都是演示数据。
+> Screenshots use demo data. The app interface is currently in Simplified Chinese; see the [interface guide](#interface-guide) for English names.
 
-## 为什么做它
+## Overview
 
-突然跑重活时，芯片几秒内就能冲过 100°C，而系统自带的风扇策略往往慢半拍才加速。散热管家让风扇按你定的曲线提前转起来，同时告诉你是谁在发热，并能单独给那个程序降速。
+macOS keeps your Mac within safe limits, but it often waits until the chip is already hot before speeding up the fans, and it gives little indication of which app is causing the heat.
 
-## 主要功能
+ThermalGuard covers the full cycle in one native app: **monitor** the whole machine, **control** the fans, **manage** the apps that generate the heat, and **review** what happened over the past week.
 
-| 页面 | 能做什么 |
+| When you want to… | ThermalGuard lets you… |
 |---|---|
-| **总览** | 温度刻度盘、机身透视图（风扇按真实转速快慢转）、各部位读数、温度和风扇走势、发热排行、建议 |
-| **发热程序** | 整机功耗花在哪；按程序合并进程，看 CPU 占用、耗电、累计用时；可设“过热时降速”或“一直降速” |
-| **历史** | 7 天温度、每小时最高温度、每次过热的经过（多热、多久、风扇怎么反应、当时谁在跑） |
-| **风扇曲线** | 安静、均衡、强冷三套预设，也可以直接拖圆点自定义 |
-| **设置** | 主题、菜单栏显示内容、过热线、通知、低功耗、风扇控制组件、清空历史 |
+| Run long builds, exports or simulations | Spin the fans up early with a curve that follows chip temperature |
+| Work in a quiet room | Keep the fans at their slowest, or fully stopped, until the chip warms up |
+| Find out why the Mac is hot | See the apps behind the load, with their CPU use, power draw and total CPU time |
+| Stop a background app from heating things up | Throttle that app only, always or just while the Mac is overheating |
+| Look into a slowdown that already happened | Open the overheating log: how hot, how long, what was running, how the fans responded |
 
-<table>
-<tr><td width="50%"><img src="docs/images/curve-dark.png" alt="风扇曲线页"></td><td width="50%"><img src="docs/images/apps-dark.png" alt="发热程序页"></td></tr>
-<tr><td><img src="docs/images/history-dark.png" alt="历史页"></td><td align="center"><img src="docs/images/panel-dark.png" width="230" alt="菜单栏弹窗"></td></tr>
-</table>
+## Features
 
-## 安装
+### Monitor: the whole machine at a glance
 
-### 用安装包
+- **Live readings** for the hottest points on the CPU and GPU, SSD, battery, total system power and fan speed.
+- **Internals view** that shows heat and airflow where they happen. The chip glows with temperature and the fans turn in step with their real speed.
+- **Trends** for temperature and fan speed over 10 minutes, 1 hour, 24 hours or 7 days.
+- **Menu bar companion** with your choice of readout, plus a compact panel for checking status and switching fan modes without opening the main window.
 
-1. 在 [Releases](../../releases) 下载最新的 `ThermalGuard-3.2.1.dmg`，打开后把 ThermalGuard 拖进“应用程序”。
-2. 第一次打开会被 macOS 拦住，因为程序还没有苹果的开发者签名。到“系统设置 → 隐私与安全性”，在页面下方点“仍要打开”。
-3. 如果装了 iFan、Macs Fan Control、TG Pro 之类的风扇程序，先退出，否则两边会抢风扇。
-4. 在主窗口点“安装…”，在系统弹出的窗口里输入管理员密码。装好后直接启用“均衡”曲线。
+<p align="center"><img src="docs/images/panel-dark.png" width="240" alt="Menu bar panel with chip temperature, fan speed, power, fan modes and top heat sources"></p>
 
-不做第 4 步也能看温度、记历史、给程序降速，只是不能调风扇和切换低功耗模式。
+### Control: cooling that follows temperature
 
-### 从源码编译
+<img src="docs/images/curve-dark.png" alt="Fan curve editor with presets, live temperature and time spent at each temperature">
 
-只需要苹果的命令行工具（`xcode-select --install`），不需要完整的 Xcode。
+- **Three modes**: leave the fans to macOS, follow a temperature curve, or run at full speed.
+- **Three presets** (Quiet, Balanced, Max Cooling) and a **custom curve** you shape by dragging points or entering exact values.
+- **Tuning based on your own usage**: the editor shows the current temperature and how long the chip spent at each temperature over the last 24 hours, so you can adjust the range that matters.
+- **Smooth response**: fast to ramp up, gradual to slow down, without constant changes in fan noise.
+- **Always on**: your fan mode keeps working after you quit the app.
+
+### Manage: heat and power by app
+
+<img src="docs/images/apps-dark.png" alt="Per-app CPU load, power, accumulated CPU time and throttling policy">
+
+- **App-level view**: helper processes are grouped under the app they belong to and can be ranked by CPU load, power or accumulated CPU time.
+- **Power breakdown**: see how much goes to your top apps and how much to the display, system and other components.
+- **Per-app policy**: *No limit*, *Throttle when hot* or *Always throttle*. Throttled apps run mainly on the efficiency cores. They slow down but stay open, and return to normal when the limit is lifted.
+- **Low Power Mode** can be switched from the same app when the whole Mac needs to run cooler.
+
+### Review: history, alerts and advice
+
+<img src="docs/images/history-dark.png" alt="24-hour trend, hourly heat map for 7 days and overheating log">
+
+- **7-day heat map** of the highest temperature in every hour, which makes recurring hot periods easy to spot.
+- **Overheating log** with peak temperature, duration, the busiest apps, fan response and peak power for each event.
+- **Your own threshold**: choose 85, 90, 95 or 100°C, with an optional notification when it is reached.
+- **Advice you can act on**: ThermalGuard points out long-running heat sources, conflicts with other fan utilities and slow system response, with a one-click fix where one is available.
+
+### Designed for daily use
+
+- **Fails safe**: if anything goes wrong with fan control, the fans go back to macOS. See [Safety](#safety).
+- **Private**: no network access, accounts, analytics or ads. Your data stays on your Mac.
+- **Lightweight**: about 0.1% CPU while it sits in the menu bar. See [Resource use](#resource-use).
+- **Native**: built with Swift and SwiftUI, with light and dark themes.
+
+## Compatibility
+
+| Mac | Status |
+|---|---|
+| MacBook Pro 16-inch, M4 Pro, macOS 15.1 | Fully tested |
+| Other M1, M2 and M4 Macs with fans | Expected to work, not tested |
+| M3 family | Not tested. Sensor names may differ and readings may be incomplete. **Do not install fan control** |
+| MacBook Air and other fanless Macs | Monitoring only. **Do not install fan control** |
+| Intel Macs | Not supported |
+
+See [Known issues](docs/known-issues.md) for details.
+
+## Getting started
+
+### Install
+
+1. Download `ThermalGuard-3.2.1.dmg` from [Releases](../../releases), open it and drag ThermalGuard to Applications.
+2. macOS blocks the first launch because the app is not yet signed with an Apple Developer ID. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+3. Quit other fan utilities such as iFan, Macs Fan Control or TG Pro. Two apps cannot share the fans.
+4. To enable fan control, click **安装…** (Install) in the main window and enter an administrator password in the macOS prompt. The curve selected in the app, Balanced by default, starts right away.
+
+Step 4 is optional. Monitoring, history, alerts and per-app throttling work without it; fan control and the Low Power Mode switch need it.
+
+### Build from source
+
+You only need Apple's Command Line Tools (`xcode-select --install`), not the full Xcode.
 
 ```bash
 ./install.sh
 ```
 
-它会编译、放进“应用程序”并打开。
+This builds the app, copies it to Applications and opens it.
 
-## 使用
+## Fan modes
 
-- 左侧栏切换页面，或按 ⌘1–⌘4，设置是 ⌘,。右上角随时切换风扇模式。
-- 点菜单栏图标是精简弹窗。关掉主窗口后，程序继续在菜单栏运行。
-- 想开机就有温度显示，在“设置”里打开“登录时启动”。
+| Mode | Behavior | Best for |
+|---|---|---|
+| **System** | macOS controls the fans | Everyday light use |
+| **Curve: Quiet** | Ramps up from 70°C, full speed at 95°C | Meetings, reading, quiet rooms |
+| **Curve: Balanced** | Ramps up from 60°C, full speed at 92°C | Daily work (recommended) |
+| **Curve: Max Cooling** | Starts at 20%, ramps up from 50°C, full speed at 85°C | Long, heavy workloads |
+| **Curve: Custom** | Your own points, reaching full speed by 95°C at the latest | Fine-tuning |
+| **Full speed** | Maximum speed at all times | Short bursts of extreme load |
 
-### 三种风扇模式
+With a curve that starts at 0%, the fans go back to macOS after a minute of cool running so they can stop completely. ThermalGuard takes over again when the chip warms up.
 
-| 模式 | 效果 |
-|---|---|
-| 系统自动 | 完全交给 macOS |
-| 温控曲线 | **安静** 70°C 起加速，95°C 全速；**均衡** 60°C 起，92°C 全速；**强冷** 50°C 就有 20%，85°C 全速 |
-| 全速 | 一直最高转速 |
+Under sustained heavy load, the chip may stay above 90°C even at full fan speed. Low Power Mode, or throttling the most demanding app, then helps more than airflow.
 
-- 升温时约 4 秒内就能从最低加到全速，降温时慢慢减速，避免忽快忽慢。
-- 曲线从 0% 起步时，凉下来一分钟后交还系统，风扇可以完全停转，热起来再自动接管。
-- 持续重负载时，风扇全速也可能压不到 90°C 以下。这时打开低功耗模式，或给最耗电的程序降速，效果更直接。
+### Command line
 
-### 命令行
+Fan modes can also be scripted:
 
 ```bash
 /Library/PrivilegedHelperTools/local.thermalguard.daemon status
@@ -78,50 +131,66 @@
 /Library/PrivilegedHelperTools/local.thermalguard.daemon set curve balanced
 ```
 
-模式可以是 `auto`、`curve`、`full`；预设可以是 `quiet`、`balanced`、`cool`。
+Modes are `auto`, `curve` and `full`. Presets are `quiet`, `balanced` and `cool`.
 
-## 它会不会把电脑弄坏
+## Interface guide
 
-风扇控制按“出了任何问题都交还系统”来设计：
-
-- 平滑后的温度到 97°C，曲线模式强制全速，降到 88°C 以下才解除。
-- 转速不会低于硬件标明的最低值，也不会超过最高值。
-- 读不到温度、写风扇失败、正常停止、电脑睡眠时，都把风扇交还系统。
-- 控制组件被强行结束后会自动重启，并先交还风扇，再重新接管。
-
-权限方面，只有调风扇的小组件有管理员权限，界面程序没有。组件只接受安装者本人的三种请求。细节和目前的不足见 [SECURITY.md](SECURITY.md)。
-
-## 占用
-
-在 MacBook Pro 16 寸（M4 Pro）上实测，百分比以一个 CPU 核心为 100%：
-
-| 状态 | 程序 CPU | 内存 |
+| In the app | English | What it covers |
 |---|---|---|
-| 只在菜单栏 | 约 0.1% | 约 11 MB |
-| 总览页开着、在最前面 | 约 3% | 平均约 160 MB，大部分是系统的画图缓存 |
+| 总览 | Overview | Live temperature, internals view, trends, top heat sources, advice |
+| 发热程序 | Apps | CPU load, power and throttling policy for each app |
+| 历史 | History | 7-day trends, hourly heat map, overheating log |
+| 风扇曲线 | Fan curve | Presets and custom curve |
+| 设置 | Settings | Theme, menu bar readout, launch at login, alerts, Low Power Mode, fan control component |
+| 系统自动 / 温控曲线 / 全速 | System / Curve / Full speed | Fan modes |
+| 安静 / 均衡 / 强冷 / 自定义 | Quiet / Balanced / Max Cooling / Custom | Fan curves |
+| 不限制 / 过热时降速 / 一直降速 | No limit / Throttle when hot / Always throttle | App policies |
 
-风扇控制组件另占约 0.3% CPU。
+Shortcuts: ⌘1–⌘4 switch pages and ⌘, opens Settings.
 
-## 卸载
+## Safety
 
-先在“设置”里点“卸载…”，再退出程序，把它移到废纸篓。**顺序不能反**：直接删程序的话，风扇控制组件会留在后台继续工作。
+Fan control follows one rule: when in doubt, give the fans back to macOS.
 
-想把历史记录也删掉，再删除 `~/Library/Application Support/ThermalGuard`。
+- **Overheat protection**: at 97°C, curve mode switches to full speed until the chip is below 88°C.
+- **Hardware limits**: fan speed always stays within the minimum and maximum reported by the Mac.
+- **Automatic handover**: control returns to macOS if temperatures cannot be read, a fan command fails, the Mac goes to sleep or the component stops.
+- **Crash recovery**: if the component is killed, it restarts, releases the fans first and then resumes your settings.
+- **Least privilege**: only a small background component runs with administrator rights. The app itself does not.
 
-## 适用范围
+[SECURITY.md](SECURITY.md) describes the permission model and its current limits.
 
-只在 MacBook Pro 16 寸 M4 Pro、macOS 15.1 上完整验证过。别的机型传感器和风扇的编号可能不同，使用前请先看 [已知问题](docs/known-issues.md)。不支持 Intel Mac。
+## Resource use
 
-## 更多文档
+Measured on a 16-inch MacBook Pro with M4 Pro, where 100% is one CPU core:
 
-- [更新日志](CHANGELOG.md)
-- [工作原理](docs/architecture.md)
-- [安全说明](SECURITY.md)
-- [已知问题](docs/known-issues.md)
-- [开发指南](CONTRIBUTING.md)
+| State | App CPU | Memory |
+|---|---|---|
+| Menu bar only | About 0.1% | About 11 MB |
+| Overview open and in front | About 3% | About 160 MB on average, mostly system graphics cache |
 
-## 致谢与授权
+The fan control component uses another 0.3% or so.
 
-风扇接管时“先请系统让出”的做法参考了开源项目 [Stats](https://github.com/exelban/stats)，没有使用它的代码。
+## Uninstall
 
-本项目目前没有选择开源许可证，保留所有权利。
+1. Open **设置** (Settings) and click **卸载…** (Uninstall) to remove the fan control component.
+2. Quit ThermalGuard and move it to the Trash.
+
+**Keep this order.** If you delete the app first, the component keeps running in the background.
+
+To remove your history as well, delete `~/Library/Application Support/ThermalGuard`.
+
+## Documentation
+
+- [Changelog](CHANGELOG.md)
+- [Architecture](docs/architecture.md)
+- [Security](SECURITY.md)
+- [Known issues](docs/known-issues.md)
+- [Contributing](CONTRIBUTING.md)
+- [中文文档](README.zh-CN.md#文档)
+
+## Acknowledgements and license
+
+The approach of asking macOS to yield before taking over the fans was informed by the open-source project [Stats](https://github.com/exelban/stats). None of its code is used.
+
+No open-source license has been chosen yet. All rights reserved.

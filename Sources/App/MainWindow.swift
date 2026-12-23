@@ -84,7 +84,7 @@ struct MainView: View {
     }
 }
 
-// MARK: 菜单栏弹窗
+// MARK: Menu bar panel
 
 struct PanelView: View {
     @ObservedObject var m: Monitor

@@ -1,39 +1,45 @@
-# 开发指南
+# Contributing
 
-## 准备
+English · [简体中文](docs/zh-CN/contributing.md)
 
-需要 Apple 芯片的 Mac、macOS 14 以上和命令行工具（`xcode-select --install`）。没有 Xcode 工程，直接用 `swiftc` 编译。
+## Requirements
 
-## 常用命令
+An Apple silicon Mac with macOS 14 or later and the Command Line Tools (`xcode-select --install`). There is no Xcode project; everything is built directly with `swiftc`.
 
-| 命令 | 作用 |
+## Language
+
+English is the primary language for documentation, code comments, commit messages and releases. Chinese versions live in `README.zh-CN.md` and `docs/zh-CN/`. When you change a document, update both. Interface text is in Simplified Chinese.
+
+## Common commands
+
+| Command | Purpose |
 |---|---|
-| `./build.sh` | 编译界面、组件和测试，产物在 `build/` |
-| `build/tmp/tests` | 测控制逻辑和历史存储 |
-| `Tests/e2e.sh` | 用演练模式测组件，约 25 秒。不写硬件，但要在真 Mac 上跑，因为会读温控芯片 |
-| `./install.sh` | 需要时先编译，再装进“应用程序”并打开 |
-| `Tools/package.sh` | 编译并打成 `dist/ThermalGuard-<版本>.dmg` |
+| `./build.sh` | Build the app, component and tests into `build/` |
+| `build/tmp/tests` | Test control logic and history storage |
+| `Tests/e2e.sh` | Test the component in dry-run mode, about 25 seconds. It never writes to hardware but reads the sensors, so it needs a real Mac |
+| `./install.sh` | Build if needed, copy to Applications and open |
+| `Tools/package.sh` | Build and package as `dist/ThermalGuard-<version>.dmg` |
 
-程序自带两个开发用的选项（可执行文件在 `build/ThermalGuard.app/Contents/MacOS/`）：
+The app has two developer options. The executable is in `build/ThermalGuard.app/Contents/MacOS/`.
 
-- `ThermalGuard --snapshot <目录> [--dark]` 把每一页存成图片，全部用演示数据。加 `--drag` 自检曲线拖动。
-- `ThermalGuard --bench <none|overview|apps|history|curve|settings>` 量某一页的 CPU 和内存，约 40 秒。
+- `ThermalGuard --snapshot <folder> [--dark]` renders every page to an image with demo data. Add `--drag` to test dragging on the curve editor.
+- `ThermalGuard --bench <none|overview|apps|history|curve|settings>` measures CPU and memory for one page, about 40 seconds.
 
-组件的演练模式不碰硬件，可以放心试：
+The component's dry-run mode never touches hardware, so it is safe to experiment with:
 
 ```bash
 mkdir -p /tmp/tg-state && build/tmp/thermalguardd --dry-run --socket /tmp/tg.sock --state /tmp/tg-state
 ```
 
-## 改动时注意
+## Guidelines
 
-- 改了 `Sources/Daemon` 或 `Sources/Shared`，要在程序里重新安装一次组件才会生效。界面需要组件的新功能时，把 `DaemonStatus.current` 加一，旧组件会提示更新。
-- 改了界面要用 `--bench` 量一次：每页应在 2% 左右，不开窗口约 0.1%。滚动数字、大面积阴影和一直转的动画最费电。
-- 任何会动硬件的代码，先想清楚中途失败怎么交还系统，并在 `Tests/e2e.sh` 里加一条故障演练。
-- 截图和测试数据不要用自己电脑上的真实程序列表。
+- Changes to `Sources/Daemon` or `Sources/Shared` take effect only after the component is reinstalled from the app. If the app depends on a new component feature, increase `DaemonStatus.current` so that older components prompt for an update.
+- Run `--bench` after interface changes. Aim for about 2% CPU per page and 0.1% with no window open. Rolling numbers, large shadows and constant animation cost the most.
+- For any code that touches hardware, decide first how control returns to macOS if it fails halfway, then add a fault case to `Tests/e2e.sh`.
+- Never use the real app list from your own Mac in screenshots or test data.
 
-## 发布新版本
+## Release checklist
 
-1. 改 `Resources/Info.plist` 里的版本号和 `README.md` 里的下载文件名，在 `CHANGELOG.md` 写清楚变化，以及要不要重装组件。
-2. 跑完两套测试。
-3. 运行 `Tools/package.sh`，把 `dist/` 里的安装包和校验值传到 Releases。
+1. Update the version in `Resources/Info.plist` and in both READMEs. Describe the changes in both changelogs, including whether the component must be reinstalled.
+2. Run both test suites.
+3. Run `Tools/package.sh` and upload the installer and checksums from `dist/` to Releases.

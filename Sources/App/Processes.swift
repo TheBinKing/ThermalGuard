@@ -1,19 +1,19 @@
 import AppKit
 import Foundation
 
-/// 一个程序的全部进程合在一起。
+/// All processes of one app, combined.
 struct AppLoad: Identifiable {
-    let id: String          // 最外层 .app 的路径；没有 .app 的就是可执行文件路径
+    let id: String          // Path of the outermost .app, or the executable path when there is none
     let name: String
-    let system: Bool        // macOS 自带或别的用户的，不提供降速
-    var cpu = 0.0           // 100 = 占满一个核
-    var watts: Double?      // 只有自己名下的进程读得到
-    var cpuSeconds = 0.0    // 现存进程启动以来的累计
+    let system: Bool        // Part of macOS or owned by another user; throttling is not offered
+    var cpu = 0.0           // 100 = one full core
+    var watts: Double?      // Readable only for the user's own processes
+    var cpuSeconds = 0.0    // Total since the current processes started
     var pids: [pid_t] = []
 }
 
 enum Processes {
-    // 自己名下的进程直接问内核，很省；别的用户（系统）的进程只有 ps 读得到，要另起一个进程，所以隔久一点才问一次。
+    // The user's own processes are read straight from the kernel, which is cheap. Other users' (system) processes are visible only through ps, which means launching a process, so they are read less often.
     private struct Mark { var at: Date; var cpu: [pid_t: Double]; var energy: [pid_t: Double] }
     private static var mine: Mark?, others: Mark?
     private static var othersCache: [String: AppLoad] = [:]
@@ -24,7 +24,7 @@ enum Processes {
 
     static func sample() -> [AppLoad] {
         let now = Date(), gap = mine.map { now.timeIntervalSince($0.at) } ?? 0, usable = gap > 1 && gap < 120
-        if gap > 0, gap <= 1 { return [] }   // 刚采过，间隔太短算不准
+        if gap > 0, gap <= 1 { return [] }   // Just sampled; the interval is too short to be accurate
         var next = Mark(at: now, cpu: [:], energy: [:]), apps: [String: AppLoad] = [:], alive: [pid_t: (start: UInt64, path: String)] = [:]
         for pid in ownPids() {
             guard let u = usage(pid), u.info.ri_proc_exit_abstime == 0 else { continue }
@@ -34,7 +34,7 @@ enum Processes {
             next.cpu[pid] = u.secs; next.energy[pid] = u.joules
             let key = appKey(path)
             var a = apps[key] ?? AppLoad(id: key, name: displayName(key), system: isSystem(path))
-            // 上次没见过的进程就是这段时间新起的，累计值全部算进来，短命进程才不会漏。
+            // A process not seen last time started during this interval. Count its full total, or short-lived processes would be missed.
             if usable, let prev = mine {
                 a.cpu += max(0, u.secs - (prev.cpu[pid] ?? 0)) / gap * 100
                 a.watts = (a.watts ?? 0) + max(0, u.joules - (prev.energy[pid] ?? 0)) / gap
@@ -50,7 +50,7 @@ enum Processes {
         }
         return Array(apps.values)
     }
-    /// first：刚开始统计，还没有上一次可比，先用 ps 给的近似占用垫上，列表不会空着。
+    /// first: sampling has just started and there is nothing to compare with, so use the approximate load from ps to avoid an empty list.
     private static func sampleOthers(_ now: Date, _ apps: inout [String: AppLoad], first: Bool) {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -79,8 +79,8 @@ enum Processes {
         }
         others = next; othersCache = out
     }
-    /// 截图用的假列表，只含 macOS 自带的程序，免得把自己装了什么软件拍进去。
-    /// 进程号填的是本程序自己：降速会跳过自己，不会误伤别的进程。
+    /// Demo list for snapshots. It contains only apps that ship with macOS, so screenshots never reveal what is installed.
+    /// Every entry uses this app's own process ID. Throttling skips the app itself, so no other process can be affected.
     static func demo() -> [AppLoad] {
         func app(_ path: String, _ cpu: Double, _ watts: Double?, _ hours: Double, _ n: Int, system: Bool = false) -> AppLoad {
             AppLoad(id: path, name: displayName(path), system: system, cpu: cpu, watts: watts, cpuSeconds: hours * 3600, pids: Array(repeating: getpid(), count: n))
@@ -103,7 +103,7 @@ enum Processes {
         var b = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &b, UInt32(b.count)) > 0 ? String(cString: b) : nil
     }
-    /// 累计 CPU 秒数和耗电（焦耳，只含 CPU 部分）。
+    /// Accumulated CPU seconds and energy (joules, CPU part only).
     private static func usage(_ pid: pid_t) -> (info: rusage_info_v6, secs: Double, joules: Double)? {
         var info = rusage_info_v6()
         let r = withUnsafeMutablePointer(to: &info) {
@@ -116,7 +116,7 @@ enum Processes {
         if let r = path.range(of: ".app/") { return String(path[..<r.lowerBound]) + ".app" }
         return path
     }
-    private static let namesLock = NSLock()   // 后台统计和界面都会来取名字，不加锁会偶发闪退
+    private static let namesLock = NSLock()   // Both the background sampler and the interface look up names; without the lock this occasionally crashed
     static func displayName(_ key: String) -> String {
         namesLock.lock(); defer { namesLock.unlock() }
         if let n = names[key] { return n }
@@ -129,13 +129,13 @@ enum Processes {
         names[key] = n
         return n
     }
-    /// 常见的系统进程给个看得懂的名字。
+    /// Readable names for common system processes.
     private static let plainNames = [
         "WindowServer": "屏幕显示", "mds_stores": "聚焦搜索索引", "mds": "聚焦搜索索引", "mdworker_shared": "聚焦搜索索引", "mdbulkimport": "聚焦搜索索引",
         "mediaanalysisd": "照片分析", "photoanalysisd": "照片分析", "fileproviderd": "网盘文件同步", "bird": "iCloud 同步", "cloudd": "iCloud 同步",
         "airportd": "无线网络", "sysmond": "系统监视", "coreaudiod": "声音", "com.apple.WebKit.WebContent": "网页内容", "backupd": "时间机器备份", "launchd": "系统总管",
     ]
-    /// 图标缩到够用的 64 像素并留着：系统给的原图有好几种尺寸，每次重取又慢又占内存。
+    /// Icons are scaled to the 64 pixels needed and cached. System icons carry several sizes; fetching them every time is slow and uses more memory.
     @MainActor private static var icons: [String: NSImage] = [:]
     @MainActor static func icon(_ key: String) -> NSImage {
         if let i = icons[key] { return i }
@@ -149,8 +149,8 @@ enum Processes {
         icons[key] = out; return out
     }
 
-    // 与 `taskpolicy -b/-B -p <pid>` 同一机制：放到后台档，主要跑在能效核上，随时可以恢复。
-    // getpriority 查别的进程永远返回 0，看不出是否已降速，所以上层直接重复设置（无副作用）。
+    // Same mechanism as `taskpolicy -b/-B -p <pid>`: background priority, mainly on the efficiency cores, reversible at any time.
+    // getpriority always returns 0 for other processes, so throttling cannot be detected. Callers simply set it again, which has no side effects.
     private static let prioProcess: Int32 = 4, background: Int32 = 0x1000
     static func throttle(_ pids: [pid_t], _ on: Bool) {
         for p in pids where p != getpid() { setpriority(prioProcess, id_t(p), on ? background : 0) }

@@ -1,50 +1,77 @@
-# 更新日志
+# Changelog
 
-各版本的安装包都在 [Releases](../../releases)。建议只用最新版，旧版留作存档。
+English · [简体中文](docs/zh-CN/changelog.md)
 
-## 3.2.1 · 2026-12-23
+Installers for every version are on the [Releases](../../releases) page. Use the latest version; earlier ones are kept as an archive.
 
-- 修复：设了降速规则的程序，如果在打开“发热程序”页之后才启动，会一直显示“没在运行”。
-- 改进：`install.sh` 发现源码有改动会自动重新编译，不再装上旧版。
-- 新增：打包脚本、自动编译配置和完整文档。截图改用演示数据。
+## [3.2.1] - 2026-12-23
 
-风扇控制组件没有变化，从 3.1 或 3.2 升级不用重装组件。
+### Fixed
+- An app with a throttling policy that launched after the Apps page was opened kept showing as "not running".
 
-## 3.2 · 2026-12-23
+### Changed
+- `install.sh` rebuilds automatically when the source has changed, so it no longer installs an outdated build.
+- Screenshots use demo data.
 
-- 大幅降低占用：只在菜单栏时 CPU 从 0.60% 降到 0.13%，总览页从 9.3% 降到 3.0%。
-- 窗口看不见时放慢采样、停止重画；风扇动画只在窗口处于最前面时转。
-- 修复：“发热程序”页偶发闪退。
+### Added
+- Packaging script, automated builds and full documentation.
 
-风扇控制组件没有变化。
+The fan control component is unchanged. No reinstall is needed when upgrading from 3.1 or 3.2.
 
-## 3.1 · 2026-12-23
+## [3.2] - 2026-12-23
 
-- 修复：装好组件后显示“风扇控制受阻”。原因有两种：写入后读回太早，被误判成失败；或者系统正在控制风扇，需要先请它让出。现在两种都能处理。
-- 接管失败会交还系统，一分钟后重试，并把原因写进日志。
+### Improved
+- Much lower resource use: CPU dropped from 0.60% to 0.13% in the menu bar and from 9.3% to 3.0% on the Overview page.
+- Sampling slows down and drawing stops while the window is out of sight. Fan animation runs only when the window is in front.
 
-**从旧版升级后，要在“设置”里重新安装一次风扇控制组件。**
+### Fixed
+- An occasional crash on the Apps page.
 
-## 3.0 · 2026-12-23
+The fan control component is unchanged.
 
-- 重做界面：左侧栏带实时读数，温度刻度盘，写实的机身透视图，深色和浅色主题。
-- 新增快捷键 ⌘1–⌘4 和 ⌘,。
+## [3.1] - 2026-12-23
 
-已知问题：在 M4 Pro 上可能接管不了风扇，请用 3.1 或更新的版本。
+### Fixed
+- "Fan control blocked" appearing after the component was installed. There were two causes: the written value was read back too early and treated as a failure, or macOS was controlling the fans and had to be asked to yield first. Both cases are now handled.
 
-## 2.0 · 2026-12-23
+### Changed
+- If taking over the fans fails, control returns to macOS, the reason is logged and ThermalGuard tries again after a minute.
 
-- 新增主窗口和五个页面：总览、风扇曲线、发热程序、历史、设置。
-- 新增 7 天温度历史、过热记录、可拖动的自定义曲线、按程序设置的降速规则、低功耗开关。
+**Upgrade note:** reinstall the fan control component once from Settings.
 
-已知问题同 3.0。
+## [3.0] - 2026-12-23
 
-## 1.0 · 2026-12-23
+### Added
+- Redesigned interface: sidebar with live readings, temperature gauge, realistic internals view, and light and dark themes.
+- Keyboard shortcuts ⌘1–⌘4 and ⌘,.
 
-- 第一版：菜单栏显示温度，三种风扇模式，三套预设曲线，发热程序排行和降速。
+### Known issues
+- May be unable to take over the fans on M4 Pro. Use 3.1 or later.
 
-已知问题同 3.0。
+## [2.0] - 2026-12-23
+
+### Added
+- Main window with five pages: Overview, Fan curve, Apps, History and Settings.
+- 7-day temperature history, overheating log, draggable custom curve, per-app throttling policies and a Low Power Mode switch.
+
+### Known issues
+- Same as 3.0.
+
+## [1.0] - 2026-12-23
+
+### Added
+- First version: temperature in the menu bar, three fan modes, three preset curves, and a ranking of heat-generating apps with throttling.
+
+### Known issues
+- Same as 3.0.
 
 ---
 
-1.0 和 2.0 的源码是按开发记录还原的，各版本的安装包都由对应源码重新编译。2.0 之后各版本里的演示数据换过程序名，功能不受影响。
+The source of 1.0 and 2.0 was restored from development records, and every installer was rebuilt from its matching source. App names in the demo data were changed in versions 2.0 to 3.2. Features are not affected.
+
+[3.2.1]: ../../releases/tag/v3.2.1
+[3.2]: ../../releases/tag/v3.2
+[3.1]: ../../releases/tag/v3.1
+[3.0]: ../../releases/tag/v3.0
+[2.0]: ../../releases/tag/v2.0
+[1.0]: ../../releases/tag/v1.0

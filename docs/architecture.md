@@ -1,93 +1,95 @@
-# 工作原理
+# Architecture
 
-## 整体结构
+English · [简体中文](zh-CN/architecture.md)
+
+## Overview
 
 ```mermaid
 flowchart LR
-  subgraph 普通权限
-    UI["界面程序<br>菜单栏、主窗口"]
-    H[("温度历史<br>过热记录")]
+  subgraph User["Regular user"]
+    UI["App<br>menu bar, main window"]
+    H[("Temperature history<br>Overheating log")]
   end
-  subgraph 管理员权限
-    D["风扇控制组件<br>每 2 秒算一次转速"]
-    C[("模式和曲线<br>日志")]
+  subgraph Admin["Administrator"]
+    D["Fan control component<br>updates every 2 seconds"]
+    C[("Mode and curve<br>Log")]
   end
-  SMC["温控芯片 SMC<br>温度、转速、功耗"]
-  P["其他程序"]
-  UI -- 读温度和转速 --> SMC
-  D -- 读温度、写转速 --> SMC
-  UI <-- "本机通信：查状态、换模式、低功耗" --> D
-  UI -- 统计占用、降速 --> P
+  SMC["SMC<br>temperature, fan speed, power"]
+  P["Other apps"]
+  UI -- "read temperature and fan speed" --> SMC
+  D -- "read temperature, set fan speed" --> SMC
+  UI <-- "local socket: status, mode, Low Power Mode" --> D
+  UI -- "measure load, throttle" --> P
   UI --- H
   D --- C
 ```
 
-两部分互不依赖：退出界面后，风扇仍按选好的模式工作；没装组件时，界面照样能看温度。
+The two parts are independent. The fans keep following the selected mode after the app quits, and the app can still show temperatures when the component is not installed.
 
-## 风扇控制的一轮
+## One fan control cycle
 
 ```mermaid
 flowchart TD
-  A[读 CPU 和 GPU 最热处] --> B{读到了吗}
-  B -- 连续 3 次没读到 --> R[交还系统]
-  B -- 读到 --> S["平滑：升温跟得快，降温放得慢"]
-  S --> E{"平滑后到 97°C？"}
-  E -- 是 --> F[强制全速，直到低于 88°C]
-  E -- 否 --> Q{"曲线从 0% 起步，且凉了一分钟？"}
-  Q -- 是 --> R
-  Q -- 否 --> K["查曲线得到目标，限制每秒变化幅度"]
-  F --> W[写转速]
+  A["Read the hottest CPU and GPU points"] --> B{"Reading available?"}
+  B -- "missing 3 times in a row" --> R["Release fans to macOS"]
+  B -- yes --> S["Smooth: follow rises quickly, falls slowly"]
+  S --> E{"Smoothed value at 97°C?"}
+  E -- yes --> F["Force full speed until below 88°C"]
+  E -- no --> Q{"Curve starts at 0% and chip has been cool for a minute?"}
+  Q -- yes --> R
+  Q -- no --> K["Look up the target on the curve and limit the rate of change"]
+  F --> W["Set fan speed"]
   K --> W
-  W --> V{写成功了吗}
-  V -- 否 --> R
+  W --> V{"Write succeeded?"}
+  V -- no --> R
 ```
 
-主要参数在 `Sources/Shared/Model.swift` 的 `Governor` 里：
+The main parameters are in `Governor`, in `Sources/Shared/Model.swift`:
 
-| 参数 | 数值 | 作用 |
+| Parameter | Value | Purpose |
 |---|---|---|
-| 升温平滑 / 降温平滑 | 4 秒 / 25 秒 | 芯片温度一两秒能跳 20°C，直接跟会忽快忽慢 |
-| 每秒最多升 / 降 | 25% / 2.5% | 加速干脆，减速平缓 |
-| 强制全速 / 解除 | 97°C / 88°C | 留出间隔，避免来回切换 |
-| 凉多久后交还 | 60 秒 | 手动模式最低只能到 1350 转，交还后才能停转 |
+| Rise / fall smoothing | 4 s / 25 s | Chip temperature can jump 20°C in a second or two. Following it directly would make the fans surge |
+| Maximum rise / fall per second | 25% / 2.5% | Ramp up decisively, slow down gently |
+| Force / release full speed | 97°C / 88°C | The gap prevents switching back and forth |
+| Cool time before release | 60 s | Manual mode cannot go below 1350 RPM. The fans can stop only after macOS takes over |
 
-## 接管风扇
+## Taking over the fans
 
-系统自己也在管风扇，接管分两种情况：
+macOS manages the fans too, so there are two cases:
 
-1. 系统没在管（`F0Md` 为 0）：直接写入手动模式。硬件反应慢半拍，要等一下再读回确认。
-2. 系统正在管（`F0Md` 为 3）：写入会被拒绝。先写 `Ftst` 请系统让出，再每 2 秒重试。在 M4 Pro 上通常要 8–14 秒，这段时间由系统控制，最多等 40 秒。
+1. macOS is not holding the fans (`F0Md` is 0). Manual mode is written directly. The hardware responds with a slight delay, so the value is read back after a short wait.
+2. macOS is holding the fans (`F0Md` is 3). Direct writes are rejected. The component first writes `Ftst` to ask macOS to yield, then retries every 2 seconds. On M4 Pro this usually takes 8 to 14 seconds, during which macOS stays in control. The component waits up to 40 seconds.
 
-失败就交还系统，一分钟后再试。每次动硬件前先留一个标记文件，这样即使组件被强行结束，重启后也知道要先交还。
+If this fails, control returns to macOS and the component tries again after a minute. A marker file is written before any hardware change. If the component is killed, it finds the marker on restart and releases the fans first.
 
-## 给程序降速
+## Throttling apps
 
-用的是 macOS 的后台优先级，效果相当于 `taskpolicy -b`：程序主要跑在省电的能效核上，会变慢，但不会被关掉，随时可以恢复。只能作用于自己名下的程序。
+ThermalGuard uses macOS background priority, with the same effect as `taskpolicy -b`. The app runs mainly on the efficiency cores, so it slows down but is never closed, and the change can be undone at any time. It works only on the user's own processes.
 
-## 省电的做法
+## Keeping resource use low
 
-- 窗口看得见时每 2 秒采一次温度；关掉、被挡住、最小化时每 5 秒一次，且不重画。
-- 自己名下的进程直接问系统内核；别的用户的进程只有 `ps` 读得到，所以隔 12 秒才问一次。
-- 风扇叶片预先画成图片，由系统合成器旋转，只在窗口处于最前面时转。
-- 7 天历史的统计只处理新增的部分。
+- Temperatures are sampled every 2 seconds while the interface is visible. When the window is closed, covered or minimized, sampling drops to every 5 seconds and drawing stops.
+- Data for the user's own processes comes straight from the kernel. Processes owned by other users can be read only through `ps`, so they are checked every 12 seconds.
+- Fan blades are drawn once as images and rotated by the system compositor, only while the window is in front.
+- Statistics for the 7-day history process only new data.
 
-## 文件位置
+## File locations
 
-| 位置 | 内容 |
+| Location | Contents |
 |---|---|
-| `/Applications/ThermalGuard.app` | 界面程序，内含组件和安装脚本 |
-| `/Library/PrivilegedHelperTools/local.thermalguard.daemon` | 风扇控制组件 |
-| `/Library/LaunchDaemons/local.thermalguard.daemon.plist` | 让组件开机启动 |
-| `/Library/Application Support/ThermalGuard/` | 组件的设置、日志、标记文件 |
-| `/var/run/thermalguard.sock` | 界面和组件通信 |
-| `~/Library/Application Support/ThermalGuard/` | 温度历史、过热记录 |
+| `/Applications/ThermalGuard.app` | The app, including the component and its installation script |
+| `/Library/PrivilegedHelperTools/local.thermalguard.daemon` | Fan control component |
+| `/Library/LaunchDaemons/local.thermalguard.daemon.plist` | Starts the component at boot |
+| `/Library/Application Support/ThermalGuard/` | Component settings, log and marker file |
+| `/var/run/thermalguard.sock` | Communication between the app and the component |
+| `~/Library/Application Support/ThermalGuard/` | Temperature history and overheating log |
 
-## 源码
+## Source layout
 
-| 目录 | 内容 |
+| Folder | Contents |
 |---|---|
-| `Sources/Shared` | 读写 SMC、控制逻辑、历史存储、通信，两边共用 |
-| `Sources/Daemon` | 风扇控制组件 |
-| `Sources/App` | 界面 |
-| `Tests` | `main.swift` 测控制逻辑和历史；`e2e.sh` 用演练模式测组件 |
-| `Tools` | 画图标、打包 |
+| `Sources/Shared` | SMC access, control logic, history storage and messaging, used by both parts |
+| `Sources/Daemon` | Fan control component |
+| `Sources/App` | App interface |
+| `Tests` | `main.swift` tests control logic and history; `e2e.sh` tests the component in dry-run mode |
+| `Tools` | Icon generation and packaging |

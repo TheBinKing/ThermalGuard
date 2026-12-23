@@ -9,7 +9,7 @@ struct FanConfig: Codable, Equatable {
     var preset: String = "balanced"
     var curve: [CurvePoint] = Preset.balanced.curve
 
-    /// 返回 nil 表示合法。守护进程以 root 运行，收到的曲线一律先过这里。
+    /// Returns nil when valid. The daemon runs as root, so every curve it receives is checked here first.
     func problem() -> String? {
         guard (2...8).contains(curve.count) else { return "曲线要有 2 到 8 个点" }
         for p in curve {
@@ -47,7 +47,7 @@ func curvePercent(_ curve: [CurvePoint], at t: Double) -> Double {
 }
 
 let curveTempRange = 40.0...100.0
-/// 把第 i 个点限制在相邻两点之间，拖到哪里曲线都合法。
+/// Keeps point i between its neighbors, so the curve stays valid wherever it is dragged.
 func fitCurve(_ curve: [CurvePoint], _ i: Int) -> [CurvePoint] {
     var c = curve
     let last = c.count - 1
@@ -60,18 +60,18 @@ func fitCurve(_ curve: [CurvePoint], _ i: Int) -> [CurvePoint] {
 struct FanLimits: Codable, Equatable { var min: Double; var max: Double }
 
 enum FanDecision: Equatable {
-    case release            // 交还系统
-    case hold(pct: Double)  // 手动控制，0% = 最低转速，100% = 最高转速
+    case release            // Return the fans to macOS
+    case hold(pct: Double)  // Manual control: 0% = minimum speed, 100% = maximum speed
 }
 
-/// 纯计算的控制器，不碰硬件，方便测试。
+/// A purely computational controller that never touches hardware, which makes it easy to test.
 struct Governor {
     static let emergencyOn = 97.0, emergencyOff = 88.0
     static let maxMissedReads = 3
-    // 热点会在一两秒内跳 20°C，直接跟着走风扇会忽快忽慢，所以升温快跟、降温慢放。
+    // The hottest point can jump 20°C in a second or two, and following it directly would make the fans surge. So rises are followed quickly and falls slowly.
     static let riseTau = 4.0, fallTau = 25.0
-    static let risePerSec = 25.0, fallPerSec = 2.5   // 每秒最多变化的百分点
-    // 曲线起点是 0% 时，凉透一分钟就交还系统，这样风扇能完全停转（手动模式最低只能到 1350 转）。
+    static let risePerSec = 25.0, fallPerSec = 2.5   // Maximum change in percentage points per second
+    // With a curve that starts at 0%, release the fans after a minute of cool running so they can stop completely (manual mode cannot go below 1350 RPM).
     static let restAfter = 60.0, restMargin = 3.0
 
     private(set) var smoothed: Double?
@@ -82,7 +82,7 @@ struct Governor {
 
     mutating func reset() { pct = nil; missed = 0; resting = false; coolFor = 0 }
 
-    /// current：接管前风扇的实际百分比，用来平滑接手，不突然掉速或猛冲。
+    /// current: actual fan percentage before takeover, for a smooth start without a sudden drop or surge.
     mutating func step(temp: Double?, dt: Double, config: FanConfig, current: Double? = nil) -> FanDecision {
         guard let temp else {
             missed += 1
@@ -121,15 +121,15 @@ struct DaemonStatus: Codable {
     static let current = 3
     var version = DaemonStatus.current
     var config: FanConfig
-    var holding: Bool        // 当前是否由本程序控制风扇
+    var holding: Bool        // Whether this component is controlling the fans now
     var emergency: Bool
-    var resting: Bool        // 够凉，暂时交给系统，风扇可以停转
+    var resting: Bool        // Cool enough: macOS has control for now and the fans can stop
     var limits: [FanLimits]
     var controlTemp: Double?
     var targetRPM: [Double]
-    var conflict: Bool       // 有别的程序在改风扇
+    var conflict: Bool       // Another app is changing the fans
     var error: String?
-    var taking: Bool? = nil  // 正在等系统让出风扇
+    var taking: Bool? = nil  // Waiting for macOS to yield the fans
 }
 
 struct Request: Codable { var cmd: String; var config: FanConfig?; var lowPower: Bool? }

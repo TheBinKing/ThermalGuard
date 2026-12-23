@@ -1,7 +1,7 @@
 import Foundation
 import IOKit
 
-// AppleSMC 用户态接口。读取不需要特权；写入只有 root 能成功。
+// User-space interface to AppleSMC. Reading needs no privileges; writing works only as root.
 private struct SMCVersion { var major: UInt8 = 0, minor: UInt8 = 0, build: UInt8 = 0, reserved: UInt8 = 0; var release: UInt16 = 0 }
 private struct SMCPLimit { var version: UInt16 = 0, length: UInt16 = 0; var cpu: UInt32 = 0, gpu: UInt32 = 0, mem: UInt32 = 0 }
 private struct SMCKeyInfo { var dataSize: UInt32 = 0, dataType: UInt32 = 0; var attr: UInt8 = 0 }
@@ -38,11 +38,11 @@ struct SMCValue {
 final class SMC {
     private var conn: io_connect_t = 0
     private var infoCache: [UInt32: SMCKeyInfo] = [:]
-    /// 最近一次失败的原因，写日志用：kr 是系统接口的返回值，smc 是芯片固件的返回值。
+    /// Reason for the last failure, for the log. kr is the system call result, smc is the firmware result.
     private(set) var lastFailure = "无"
 
     init?() {
-        // 结构体必须正好 80 字节，否则内核会拒绝或读错位。
+        // The struct must be exactly 80 bytes, or the kernel rejects it or reads misaligned fields.
         guard MemoryLayout<SMCParam>.stride == 80 else { return nil }
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         guard service != 0 else { return nil }
@@ -99,7 +99,7 @@ final class SMC {
         return call(&p) != nil
     }
 
-    /// 枚举所有以指定前缀开头的键。约 0.5 秒，只在启动时做一次。
+    /// Lists all keys with the given prefix. Takes about 0.5 seconds, so it runs only once at startup.
     func keys(prefixes: [String]) -> [String] {
         guard let count = number("#KEY") else { return [] }
         var out: [String] = []
@@ -118,11 +118,11 @@ struct TempReading: Codable, Equatable {
     var gpuHot: Double?
     var battery: Double?
     var ssd: Double?
-    /// 控制用的热点温度：CPU 和 GPU 里最烫的一处。
+    /// Temperature used for control: the hottest point on the CPU or GPU.
     var hottest: Double { max(cpuHot, gpuHot ?? 0) }
 }
 
-/// 从 SMC 里挑出 CPU（Tp 性能核、Te 能效核）和 GPU（Tg）的芯片温度。
+/// Picks the CPU (Tp performance cores, Te efficiency cores) and GPU (Tg) die temperatures from the SMC.
 final class TempSensors {
     private let smc: SMC
     private let cpuKeys: [String], gpuKeys: [String]
@@ -132,7 +132,7 @@ final class TempSensors {
         cpuKeys = all.filter { !$0.hasPrefix("Tg") }
         gpuKeys = all.filter { $0.hasPrefix("Tg") }
     }
-    // 同前缀里混着校准用的虚拟值（-4、2.2、9.1 之类）和断电时的 0，用范围滤掉。
+    // The same prefixes include calibration values (such as -4, 2.2 and 9.1) and zeros from powered-down cores, so filter by range.
     private func hottest(_ keys: [String]) -> Double? {
         keys.compactMap { smc.number($0) }.filter { $0 > 15 && $0 < 125 }.max()
     }

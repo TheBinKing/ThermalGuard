@@ -26,11 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             Snapshot.run(to: CommandLine.arguments[i + 1], dark: CommandLine.arguments.contains("--dark")); return
         }
         if let i = CommandLine.arguments.firstIndex(of: "--bench"), i + 1 < CommandLine.arguments.count { Bench.run(CommandLine.arguments[i + 1]); return }
-        // 已有一份在运行就让它来，避免菜单栏出现两个图标。
+        // If a copy is already running, let it take over so the menu bar never shows two icons.
         let id = Bundle.main.bundleIdentifier ?? "local.thermalguard"
         if let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != getpid() }) { other.activate(); exit(0) }
 
-        // 被信号结束（比如重新安装时）也要走正常退出，恢复降过速的程序。
+        // When ended by a signal (for example during a reinstall), still quit normally so throttled apps are restored.
         for s in [SIGTERM, SIGINT, SIGHUP] {
             signal(s, SIG_IGN)
             let src = DispatchSource.makeSignalSource(signal: s, queue: .main)
@@ -64,12 +64,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case .tempPower: text = " \(temp)  \(Int((monitor.watts ?? 0).rounded())) W"
         case .icon: text = ""
         }
-        if b.title != text { b.title = text }   // 没变就不重画菜单栏
+        if b.title != text { b.title = text }   // Skip the menu bar redraw when nothing changed
     }
     @objc private func toggle() {
         guard let b = item.button else { return }
         if popover.isShown { popover.performClose(nil) } else {
-            // 弹窗内容用时才建、关掉就丢，平时不占内存也不跟着刷新。
+            // Build the popover content on demand and drop it on close, so it uses no memory and does no updates while hidden.
             let host = NSHostingController(rootView: PanelView(m: monitor, open: { [weak self] in self?.showWindow() }))
             host.sizingOptions = .preferredContentSize; popover.contentViewController = host
             NSApp.activate(ignoringOtherApps: true)
@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func openTab(_ i: NSMenuItem) { nav.tab = Tab.allCases[i.tag]; showWindow() }
 
-    // 主窗口开着时显示 Dock 图标，关掉就只留菜单栏。
+    // Show the Dock icon while the main window is open; keep only the menu bar item after it closes.
     @objc func showWindow() {
         popover.performClose(nil)
         if window == nil {
@@ -93,13 +93,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
     func windowWillClose(_ n: Notification) { seen(false); window = nil; NSApp.setActivationPolicy(.accessory); tidy() }
-    // 窗口被完全挡住、最小化、在别的桌面或屏幕关着时，都按“没人看”处理。
+    // Fully covered, minimized, on another desktop or with the display off all count as "nobody is watching".
     func windowDidChangeOcclusionState(_ n: Notification) { if let w = window { seen(w.occlusionState.contains(.visible)) } }
     private func seen(_ on: Bool) {
         guard on != windowSeen else { return }
         windowSeen = on; if on { monitor.appear() } else { monitor.disappear() }
     }
-    /// 界面关掉后，把用过的内存还给系统。
+    /// Returns freed memory to the system after the interface closes.
     private func tidy() { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { malloc_zone_pressure_relief(nil, 0) } }
 
     static func makeWindow(_ m: Monitor, _ nav: Nav, _ type: NSWindow.Type = NSWindow.self) -> NSWindow {
@@ -132,10 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 }
 
-/// 截图和自检用：不抢前台，但按前台窗口的样子显示和响应鼠标。
+/// For snapshots and self-tests: does not take focus, but draws and handles the mouse like a front window.
 private final class FrontWindow: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
 
-/// 开发用：打开一页跑一会儿，报告程序自己和它启动的子进程用了多少 CPU、占多少内存。数据是演示的，不碰用户设置。
+/// Developer tool: keeps one page open for a while, then reports the CPU used by the app and its child processes, plus memory. Uses demo data and never touches user settings.
 @MainActor
 enum Bench {
     static func run(_ page: String) {
@@ -160,11 +160,11 @@ enum Bench {
     }
 }
 
-/// 开发用：把每一页渲染成图片检查排版。历史用演示数据，不读写真实记录。
+/// Developer tool: renders every page to an image for layout checks. History is demo data; real records are never read or written.
 @MainActor
 enum Snapshot {
     static func run(to dir: String, dark: Bool) {
-        // 让控件按“前台程序”的样子画，不用真的抢用户的焦点。
+        // Draw controls as if the app were in front, without actually taking focus from the user.
         let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
         class_replaceMethod(NSApplication.self, #selector(getter: NSApplication.isActive), imp_implementationWithBlock(yes), "B@:")
         let m = Monitor(demo: true); m.fakeApps = true; m.seedDemo(); m.appear(); m.start()
@@ -178,8 +178,8 @@ enum Snapshot {
         panel.styleMask = .borderless; windows.append(("panel", panel))
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (_, w) in windows { w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.setFrameOrigin(NSPoint(x: -6000, y: 200)); w.orderBack(nil) }
-        // 自检：在曲线页模拟把第 2 个点从 72°/20% 拖到约 78°/49%。
-        // 有标题栏的窗口不在前台时，系统只放行按钮点击、不放行拖动，所以这里用无边框窗口。
+        // Self-test: on the curve page, simulate dragging point 2 from 72°/20% to about 78°/49%.
+        // macOS lets clicks but not drags through to titled windows in the background, so a borderless window is used here.
         func drag(_ m: Monitor) {
             let host = NSHostingController(rootView: CurvePage(m: m)); host.sizingOptions = []
             let w = FrontWindow(contentViewController: host); w.styleMask = .borderless; w.setContentSize(NSSize(width: 900, height: 700))

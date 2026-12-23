@@ -1,5 +1,6 @@
 #!/bin/bash
-# 以 root 运行：安装或卸载风扇控制组件。由程序里的按钮调用，也可以手动 sudo 执行。
+# Runs as root to install or uninstall the fan control component. Called by a button in the app; can also be run with sudo.
+# Messages stay in Chinese because the app shows them in its interface.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 LABEL=local.thermalguard.daemon
@@ -8,7 +9,7 @@ PLIST=/Library/LaunchDaemons/$LABEL.plist
 STATE="/Library/Application Support/ThermalGuard"
 [ "$(id -u)" = 0 ] || { echo "需要管理员权限" >&2; exit 1; }
 
-stop() {  # 正常停止会让守护进程先把风扇交还系统
+stop() {  # A normal stop lets the daemon return the fans to macOS first
   launchctl bootout "system/$LABEL" 2>/dev/null || true
   for _ in $(seq 1 50); do launchctl print "system/$LABEL" >/dev/null 2>&1 || return 0; sleep 0.1; done
 }

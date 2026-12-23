@@ -5,7 +5,7 @@ func adaptive(_ light: UInt32, _ dark: UInt32, _ alpha: CGFloat = 1) -> Color {
     return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light) })
 }
 
-/// 全程序统一：温度走绿→琥珀→红的渐变，风扇是蓝色，其余一律中性灰。
+/// One rule for the whole app: temperature runs green → amber → red, fans are blue, everything else is neutral gray.
 enum Ink {
     static let fan = adaptive(0x1F7AE6, 0x4DA3FF)
     static let critical = adaptive(0xD93030, 0xFF4545)
@@ -14,9 +14,9 @@ enum Ink {
     static let heat = adaptive(0xE85D1F, 0xFF7A3C)
 
     static let stageTop = adaptive(0xFBFBFC, 0x1D2027), stageBottom = adaptive(0xF1F2F5, 0x15171C)
-    static let hair = Color.primary.opacity(0.09)      // 分区细线
+    static let hair = Color.primary.opacity(0.09)      // Hairline separators
     static let grid = Color.primary.opacity(0.07)
-    static let well = Color.primary.opacity(0.06)      // 凹槽底色
+    static let well = Color.primary.opacity(0.06)      // Recessed background
     static let wellStrong = Color.primary.opacity(0.13)
 
     private static let stops: [(t: Double, light: UInt32, dark: UInt32)] = [
@@ -38,7 +38,7 @@ enum Ink {
             return r | UInt32((x + (y - x) * k).rounded()) << UInt32(s)
         }
     }
-    /// 与温度刻度对齐的竖向渐变：线走到哪个高度，就是那个温度的颜色。
+    /// Vertical gradient aligned with the temperature scale: the line takes the color of the temperature it has reached.
     static func tempGradient(_ lo: Double, _ hi: Double, opacity: (Double) -> Double = { _ in 1 }) -> LinearGradient {
         let g = (0...12).map { i -> Gradient.Stop in let k = Double(i) / 12, t = lo + (hi - lo) * k; return .init(color: temp(t).opacity(opacity(k)), location: k) }
         return LinearGradient(stops: g, startPoint: .bottom, endPoint: .top)
@@ -58,7 +58,7 @@ struct HeatLevel {
 }
 
 extension Font {
-    /// 数字统一用圆体等宽，读数跳动时不抖。
+    /// All figures use rounded, monospaced digits so readings do not shift as they change.
     static func figure(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: size, weight: weight, design: .rounded).monospacedDigit() }
 }
 

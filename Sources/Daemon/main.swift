@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 setvbuf(stdout, nil, _IOLBF, 0)
 func log(_ s: String) { print("\(ISO8601DateFormatter().string(from: Date())) \(s)") }
 
-// MARK: 硬件层（真实 / 演练）
+// MARK: Hardware layer (real / dry run)
 
 protocol FanHardware: AnyObject {
     var limits: [FanLimits] { get }
@@ -14,9 +14,9 @@ protocol FanHardware: AnyObject {
     func actual(_ i: Int) -> Double?
     func setManual(_ i: Int, _ on: Bool) -> Bool
     func setTarget(_ i: Int, _ rpm: Double) -> Bool
-    /// M1–M4 上系统的温控进程占着风扇，直接改手动会被拒。yield(true) 请它让出（几秒后才松手），yield(false) 收回。
+    /// On M1–M4 the system thermal service holds the fans and rejects a direct switch to manual. yield(true) asks it to let go, which takes a few seconds; yield(false) withdraws the request.
     func yield(_ on: Bool) -> Bool
-    /// 写日志用的现场状态。
+    /// Current state, for the log.
     var detail: String { get }
 }
 
@@ -41,13 +41,13 @@ final class SMCFans: FanHardware {
     func actual(_ i: Int) -> Double? { smc.number("F\(i)Ac") }
     func setManual(_ i: Int, _ on: Bool) -> Bool {
         if !on, smc.number(modeKeys[i]) == 0 { return true }
-        // 固件偶尔忙，短暂重试；写成功后读回来可能慢半拍，也等一下。
+        // The firmware is sometimes busy, so retry briefly. The value may also read back late after a successful write, so allow for that.
         guard attempt({ smc.write(modeKeys[i], on ? 1 : 0) }) else { return false }
         return attempt { isManual(i) == on }
     }
     func setTarget(_ i: Int, _ rpm: Double) -> Bool { attempt { smc.write("F\(i)Tg", rpm) } }
     func yield(_ on: Bool) -> Bool {
-        guard let v = smc.number("Ftst") else { return !on }   // 没有这个键的机型不需要让出
+        guard let v = smc.number("Ftst") else { return !on }   // Macs without this key do not need the request
         return v == (on ? 1 : 0) || attempt { smc.write("Ftst", on ? 1 : 0) }
     }
     private func attempt(_ f: () -> Bool) -> Bool {
@@ -60,8 +60,8 @@ final class SMCFans: FanHardware {
     }
 }
 
-/// 演练用：不写硬件，只记在内存里。fault 可模拟：完全拒绝（refuse）、要先让出才能接管（locked）、
-/// 答应让出却一直不松手（stuck）、接管后又被抢回一次（retake）、被别的程序改写（override）。
+/// For dry runs: keeps everything in memory and never writes to hardware. Faults that can be simulated: always reject (refuse), yield before takeover (locked),
+/// promise to yield but never let go (stuck), taken back once after takeover (retake), changed by another app (override).
 final class DryFans: FanHardware {
     let limits: [FanLimits]
     private var man: [Bool], tgt: [Double]
@@ -69,7 +69,7 @@ final class DryFans: FanHardware {
     private var yielded: Date?, tookAt: Date?, stolen = false
     init(_ l: [FanLimits], fault: String?) { self.fault = fault; limits = l; man = l.map { _ in false }; tgt = l.map(\.min) }
     func isManual(_ i: Int) -> Bool {
-        // retake：接管约 8 秒后被系统抢回一次，要重新走一遍让出流程。
+        // retake: macOS takes the fans back once, about 8 seconds after takeover, so the yield sequence must run again.
         if fault == "retake", !stolen, let t = tookAt, t.timeIntervalSinceNow < -8 { stolen = true; man = man.map { _ in false }; yielded = nil }
         return man[i]
     }
@@ -86,7 +86,7 @@ final class DryFans: FanHardware {
     func setTarget(_ i: Int, _ rpm: Double) -> Bool { tgt[i] = fault == "override" ? rpm * 0.9 : rpm; return true }
 }
 
-// MARK: 守护进程
+// MARK: Daemon
 
 final class Daemon {
     static let tick = 2.0
@@ -96,11 +96,11 @@ final class Daemon {
     private let dry: Bool
     private var config = FanConfig(), governor = Governor()
     private var holding = false, asleep = false
-    private var touched = false          // 动过硬件（请求让出或已接管），停下时必须交还
+    private var touched = false          // Hardware was touched (yield requested or fans taken over), so it must be released on stop
     private var yieldedAt: Date?, retryAfter: Date?
-    private let patience: TimeInterval   // 最多等系统让出多久
+    private let patience: TimeInterval   // How long to wait for macOS to yield
     private var written: [Double?]
-    private var overrides: [Date] = []   // 别的程序改掉我们设定的时刻
+    private var overrides: [Date] = []   // Times when another app changed our settings
     private var error: String?
     private var last = DispatchTime.now()
     private var timer: DispatchSourceTimer?
@@ -112,7 +112,7 @@ final class Daemon {
         markerURL = dir.appendingPathComponent("holding")
         written = fans.limits.map { _ in nil }
         if let d = try? Data(contentsOf: configURL), let c = try? JSONDecoder().decode(FanConfig.self, from: d), c.problem() == nil { config = c }
-        // 上次若被强杀，风扇可能还停在手动模式，先交还再说。
+        // If the last run was killed, the fans may still be in manual mode, so release them first.
         if FileManager.default.fileExists(atPath: markerURL.path) { log("上次未正常退出，先交还风扇"); touched = true; release() }
     }
 
@@ -140,7 +140,7 @@ final class Daemon {
     private func apply(_ pct: Double) {
         if let t = retryAfter { if t > Date() { return }; retryAfter = nil }
         if !touched {
-            // 先落标记再动硬件：中途被杀，下次启动也知道要交还。
+            // Write the marker before touching hardware, so the next start knows to release the fans if we are killed midway.
             guard FileManager.default.createFile(atPath: markerURL.path, contents: nil) else { error = "无法写入状态目录"; return }
             touched = true
         }
@@ -158,7 +158,7 @@ final class Daemon {
         error = nil
     }
 
-    /// 把全部风扇切到手动。直接切不动就请系统让出，之后每 2 秒再试，直到成功或超时。
+    /// Switches all fans to manual. If that is rejected, asks macOS to yield and retries every 2 seconds until it works or times out.
     private func takeOver() -> Bool {
         let auto = fans.limits.indices.filter { !fans.isManual($0) }
         if auto.isEmpty { return true }
@@ -181,7 +181,7 @@ final class Daemon {
         release(); error = "\(why)，风扇已交还系统。一分钟后自动再试。"; retryAfter = Date().addingTimeInterval(60)
     }
 
-    /// 交还系统自动控制。
+    /// Returns the fans to automatic control by macOS.
     func release() {
         var ok = true
         for i in fans.limits.indices where !fans.setManual(i, false) { ok = false }
@@ -214,7 +214,7 @@ final class Daemon {
         }
     }
 
-    /// 就是“系统设置 → 电池”里的那个低功耗开关，命令固定，不接受任何外来参数。
+    /// The same switch as System Settings → Battery → Low Power Mode. The command is fixed and takes no outside arguments.
     private func setLowPower(_ on: Bool) -> Bool {
         log("低功耗模式 \(on ? "开" : "关")")
         if dry { return true }
@@ -230,7 +230,7 @@ final class Daemon {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0, var a = IPC.address(path), IPC.withAddr(&a, { bind(fd, $0, $1) }) == 0,
               chmod(path, 0o666) == 0, listen(fd, 8) == 0 else { log("无法监听 \(path)"); exit(1) }
-        // 目录权限放开给本机连接，真正的把关是核对对方的用户 ID。
+        // The directory is open to local connections. The real gate is the check of the caller's user ID.
         Thread.detachNewThread { [self] in
             while true {
                 let c = accept(fd, nil, nil)
@@ -246,7 +246,7 @@ final class Daemon {
     }
 }
 
-// MARK: 入口
+// MARK: Entry point
 
 var args = Array(CommandLine.arguments.dropFirst())
 func option(_ n: String) -> String? {
@@ -292,7 +292,7 @@ for s in [SIGTERM, SIGINT, SIGHUP] {
     src.resume(); signalSources.append(src)
 }
 
-// 睡眠前交还，唤醒后再接管。IOMessage 常量是 C 宏，Swift 看不到，这里写出数值。
+// Release before sleep, take over again after wake. The IOMessage constants are C macros that Swift cannot see, so their values are written out.
 let msgCanSleep: UInt32 = 0xE000_0270, msgWillSleep: UInt32 = 0xE000_0280, msgPoweredOn: UInt32 = 0xE000_0300
 var rootPort: io_connect_t = 0, notifyPort: IONotificationPortRef?, notifier: io_object_t = 0
 rootPort = IORegisterForSystemPower(nil, &notifyPort, { _, _, msg, arg in

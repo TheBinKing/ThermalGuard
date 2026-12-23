@@ -20,7 +20,7 @@ enum IPC {
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
     }
-    /// 一行 JSON 一条消息，最长 16 KB。
+    /// One message per line of JSON, 16 KB at most.
     static func readLine(_ fd: Int32) -> Data? {
         var out = Data(), buf = [UInt8](repeating: 0, count: 2048)
         while out.count < 16384 {

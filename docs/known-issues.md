@@ -1,32 +1,34 @@
-# 已知问题
+# Known issues
 
-## 机型
+English · [简体中文](zh-CN/known-issues.md)
 
-| 机型 | 情况 |
+## Compatibility
+
+| Mac | Status |
 |---|---|
-| MacBook Pro 16 寸 M4 Pro，macOS 15.1 | 完整验证过 |
-| 其他带风扇的 M1、M2、M4 机型 | 没验证，传感器编号大概率通用 |
-| M3 系列 | 没验证。性能核的传感器编号可能不同，程序可能读不到最热处，**建议只看温度，不要装风扇控制组件** |
-| 没有风扇的 MacBook Air | 不要装风扇控制组件，它会不停重启 |
-| Intel | 不支持 |
+| MacBook Pro 16-inch, M4 Pro, macOS 15.1 | Fully tested |
+| Other M1, M2 and M4 Macs with fans | Not tested. Sensor names are very likely the same |
+| M3 family | Not tested. Performance core sensors may have different names, so the hottest point may be missed. **Use monitoring only and do not install the fan control component** |
+| MacBook Air and other fanless Macs | Do not install the fan control component. It would restart repeatedly |
+| Intel Macs | Not supported |
 
-## 还没修的问题
+## Open issues
 
-1. **安装组件时不核对文件。** 见 [安全说明](../SECURITY.md)。打算改用苹果开发者签名、公证和系统自带的安装方式（`SMAppService`）。
-2. **直接删除程序后，组件会留在后台。** 请先在“设置”里卸载。
-3. **交还风扇失败时，日志仍会写“已交还”。** 只在退出或卸载那一刻写硬件失败才会遇到。
-4. **没有风扇的机型上，组件会不停重启**，界面也仍会劝你安装。
-5. **同一台 Mac 的第二个用户**会看到“没有响应，请重新安装”，照做会把控制权抢过去。
-6. **安装组件失败时，只有“设置”页有提示。**
-7. 大字温度是平滑后的值，会比各部位的实时读数慢几秒。
-8. 程序崩溃后，被它降速的程序不会自动恢复，重启那个程序就好。
-9. 组件的日志没有大小上限。
-10. 低功耗开关同时改电池和电源两种情况，会覆盖“仅使用电池时”的设置。
+1. **The component is not verified before installation.** See [Security](../SECURITY.md). The plan is to move to Apple Developer ID signing, notarization and the system installation API (`SMAppService`).
+2. **Deleting the app leaves the component running.** Uninstall it from Settings first.
+3. **The log says the fans were released even if the release failed.** This only happens if a hardware write fails at the moment of quitting or uninstalling.
+4. **On fanless Macs, the component restarts repeatedly**, and the app still suggests installing it.
+5. **A second user on the same Mac** sees "Not responding, please reinstall". Reinstalling moves control to that user.
+6. **If installing the component fails**, the message appears only on the Settings page.
+7. The large temperature figure is smoothed, so it runs a few seconds behind the component readings.
+8. If the app crashes, throttled apps stay throttled until they are restarted.
+9. The component's log has no size limit.
+10. The Low Power Mode switch applies to both battery and power adapter, and overrides an "Only on Battery" setting.
 
-## 还没有的功能
+## Not available yet
 
-英文界面、首次使用引导、自动更新、完整的旁白（VoiceOver）支持。
+English interface, first-run guide, automatic updates and full VoiceOver support.
 
-## 还没在真机上验证
+## Not yet verified on hardware
 
-睡眠唤醒后重新接管风扇、长时间满载、程序里的低功耗开关。
+Taking over the fans again after sleep, sustained full load, and the Low Power Mode switch in the app.

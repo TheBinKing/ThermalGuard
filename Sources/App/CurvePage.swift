@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CurvePage: View {
     @ObservedObject var m: Monitor
-    @State private var edit: [CurvePoint]?     // 拖动中的临时曲线，松手才生效
+    @State private var edit: [CurvePoint]?     // Temporary curve while dragging; applied on release
     private var curve: [CurvePoint] { edit ?? m.config.curve }
 
     var body: some View {
@@ -98,7 +98,7 @@ struct CurveEditor: View {
     let change: ([CurvePoint]) -> Void, commit: ([CurvePoint]) -> Void
     @State private var active: Int?
     @State private var dragging = false
-    /// 自检用：最近一次画图区在窗口里的位置。
+    /// For self-tests: where the plot area was last laid out in the window.
     static var lastPlot = CGRect.zero
     static let left: CGFloat = 44, right: CGFloat = 48
     private let top: CGFloat = 30, bottom: CGFloat = 34
@@ -112,13 +112,13 @@ struct CurveEditor: View {
                 grid(plot, pt)
                 CurveArea(curve: curve).path(in: plot).fill(LinearGradient(colors: [Ink.fan.opacity(0.30), Ink.fan.opacity(0.02)], startPoint: .top, endPoint: .bottom))
                 CurveShape(curve: curve).path(in: plot).strokedPath(.init(lineWidth: 3, lineCap: .round, lineJoin: .round)).fill(Ink.fan).shadow(color: Ink.fan.opacity(0.5), radius: 7)
-                // 横轴就是一条温度色带
+                // The horizontal axis doubles as a temperature color scale
                 RoundedRectangle(cornerRadius: 2).fill(LinearGradient(stops: (0...10).map { .init(color: Ink.temp(40 + 6 * Double($0)), location: Double($0) / 10) }, startPoint: .leading, endPoint: .trailing))
                     .frame(width: plot.width, height: 4).position(x: plot.midX, y: plot.maxY + 8)
                 if let t = live { marker(max(tRange.lowerBound, min(tRange.upperBound, t)), t, plot, pt) }
                 ForEach(curve.indices, id: \.self) { i in handle(i, pt) }
             }
-            // 整张画布统一接收拖动，抓离光标最近的圆点，不用精确点中。
+            // The whole canvas handles dragging and grabs the point nearest the cursor, so clicks need not be exact.
             .frame(width: g.size.width, height: g.size.height).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { v in
                 if !dragging { active = nearest(v.startLocation, pt); dragging = true }
@@ -183,7 +183,7 @@ struct CurveEditor: View {
     }
 }
 
-/// 和上面的曲线对齐同一条温度轴：看清平时待在哪个温度，就知道该调哪一段。
+/// Shares the temperature axis with the curve above: seeing where the chip usually sits shows which part to adjust.
 struct Distribution: View {
     let data: [(low: Double, share: Double)]
     var body: some View {

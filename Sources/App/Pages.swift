@@ -1,7 +1,7 @@
 import ServiceManagement
 import SwiftUI
 
-// MARK: 发热程序
+// MARK: Apps
 
 struct AppsPage: View {
     @ObservedObject var m: Monitor
@@ -32,7 +32,7 @@ struct AppsPage: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(shown)) { row($0, top) }
-                    // 编号要和上面的行不同，否则程序后来启动了，这里还会显示“没在运行”。
+                    // IDs must differ from the rows above, or an app that launches later would keep showing as "not running".
                     ForEach(missing.map { (id: "未运行 " + $0, key: $0) }, id: \.id) { _, k in
                         HStack(spacing: 14) { AppIcon(path: k, size: 28); Text(Processes.displayName(k)); Text("没在运行").foregroundStyle(.secondary); Spacer(); menu(k) }.font(.system(size: 13)).padding(.horizontal, 20).frame(height: 46)
                     }
@@ -77,7 +77,7 @@ struct AppsPage: View {
     }
 }
 
-/// 整机功耗花在哪：最耗电的三个程序、其余程序、屏幕和系统等。
+/// Where the power goes: the three most demanding apps, other apps, then the display, system and everything else.
 struct PowerBar: View {
     @ObservedObject var m: Monitor
     var body: some View {
@@ -104,7 +104,7 @@ struct PowerBar: View {
     }
 }
 
-// MARK: 历史
+// MARK: History
 
 struct HistoryPage: View {
     @ObservedObject var m: Monitor
@@ -147,7 +147,7 @@ struct HistoryPage: View {
     }
 }
 
-/// 7 天 × 24 小时，每格是那一小时的最高温度。
+/// 7 days × 24 hours; each cell is the highest temperature in that hour.
 struct HeatMap: View {
     let data: [Date: Double], now: Date
     @State private var tip: String?
@@ -183,7 +183,7 @@ struct HeatMap: View {
     }
 }
 
-// MARK: 设置
+// MARK: Settings
 
 private struct Foot: View {
     let text: String
@@ -240,7 +240,7 @@ extension Monitor {
         }
         return installed ? ("没有响应", Ink.critical) : ("未安装", .secondary)
     }
-    /// 侧栏底部那一行：现在到底是谁在管风扇。
+    /// The line at the bottom of the sidebar: who is controlling the fans right now.
     var whoControls: String {
         guard let d = daemon else { return otherControls ? (iFanRunning ? "iFan 在控制风扇" : "别的程序在控制风扇") : "系统在控制风扇" }
         if d.config.mode != .auto, d.error != nil { return "没接管成功，系统在控制风扇" }

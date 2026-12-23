@@ -1,25 +1,27 @@
-name: 报告问题
-description: 程序出错、读数不对或风扇不听话
+name: Bug report
+description: Something is broken, a reading looks wrong or the fans do not respond as expected
 labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: 贴日志或截图前，请先看一眼里面有没有不想公开的内容，比如装了哪些软件。
+      value: |
+        Before attaching a log or screenshot, check it for anything you would rather keep private, such as which apps you have installed.
+        Reports in Chinese are welcome. 也可以用中文填写。
   - type: input
     id: machine
-    attributes: {label: 机型和系统版本, placeholder: "例：MacBook Pro 14 寸 M4，macOS 15.1"}
+    attributes: {label: Mac model and macOS version, placeholder: "e.g. MacBook Pro 14-inch M4, macOS 15.1"}
     validations: {required: true}
   - type: input
     id: version
-    attributes: {label: 散热管家版本, placeholder: "例：3.2.1"}
+    attributes: {label: ThermalGuard version, placeholder: "e.g. 3.2.1"}
     validations: {required: true}
   - type: textarea
     id: what
-    attributes: {label: 发生了什么, description: 做了什么操作、看到了什么、本来应该怎样}
+    attributes: {label: What happened, description: "What you did, what you saw and what you expected instead"}
     validations: {required: true}
   - type: dropdown
     id: others
-    attributes: {label: 有没有同时开别的风扇程序, options: [没有, 有]}
+    attributes: {label: "Was another fan control app running?", options: ["No", "Yes"]}
   - type: textarea
     id: log
-    attributes: {label: 组件日志（可选）, description: "/Library/Application Support/ThermalGuard/daemon.log 最后几十行", render: text}
+    attributes: {label: Component log (optional), description: "The last few dozen lines of /Library/Application Support/ThermalGuard/daemon.log", render: text}

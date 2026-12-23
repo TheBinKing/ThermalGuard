@@ -1,4 +1,4 @@
-// 生成应用图标：swift 编译后运行，参数是输出的 .iconset 目录。
+// Generates the app icon. Compile with swift and run with the output .iconset folder as the argument.
 import AppKit
 let out = CommandLine.arguments[1]
 try! FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)

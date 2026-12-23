@@ -1,41 +1,43 @@
-# 安全说明
+# Security
 
-## 权限怎么分
+English · [简体中文](docs/zh-CN/security.md)
 
-| 部分 | 权限 | 做什么 |
+## Permission model
+
+| Part | Runs as | Responsibilities |
 |---|---|---|
-| 界面程序 `ThermalGuard.app` | 普通用户 | 读温度和转速、画界面、记历史、给自己名下的程序降速 |
-| 风扇控制组件 `local.thermalguard.daemon` | 管理员（root） | 写风扇转速、开关低功耗模式 |
+| App, `ThermalGuard.app` | Regular user | Read temperatures and fan speed, draw the interface, record history, throttle the user's own apps |
+| Fan control component, `local.thermalguard.daemon` | Administrator (root) | Set fan speed, switch Low Power Mode |
 
-读温度不需要管理员权限，改转速必须要。所以把需要高权限的部分单独拆出来，做得尽量小。
+Reading temperatures needs no special rights, but changing fan speed does. The privileged part is therefore a separate component that is kept as small as possible.
 
-组件只接受三种请求：查状态、换模式或曲线、开关低功耗。请求来自本机的通信文件 `/var/run/thermalguard.sock`，组件会核对对方的用户 ID，只认安装者本人和 root。收到的曲线先检查是否合法，不合法就拒绝，原设置不变。
+The component accepts only three requests: read status, change the fan mode or curve, and switch Low Power Mode. Requests arrive through a local socket, `/var/run/thermalguard.sock`. The component checks the caller's user ID and accepts only root and the user who installed it. Every curve is validated first; an invalid one is rejected and the current settings stay in place.
 
-安装时的管理员密码由 macOS 的系统窗口收取，本程序看不到，也不保存。
+The administrator password is collected by the macOS authorization prompt during installation. ThermalGuard never sees or stores it.
 
-## 数据
+## Data
 
-- 不联网，没有统计、账号和广告。
-- 温度历史和过热记录只存在本机的 `~/Library/Application Support/ThermalGuard`。过热记录里有当时最耗 CPU 的程序名。
-- 组件的设置和日志在 `/Library/Application Support/ThermalGuard`。
+- No network access, analytics, accounts or ads.
+- Temperature history and the overheating log are stored only on this Mac, in `~/Library/Application Support/ThermalGuard`. The log includes the names of the busiest apps at the time.
+- The component keeps its settings and log in `/Library/Application Support/ThermalGuard`.
 
-提交问题时如果要附日志或截图，请先看一眼里面有没有不想公开的内容，比如装了哪些软件。
+Before attaching a log or screenshot to an issue, check it for anything you would rather keep private, such as which apps you have installed.
 
-## 目前的不足
+## Current limits
 
-- **没有苹果的开发者签名和公证。** 安装组件时，程序不会核对组件有没有被改过。如果电脑里已经有恶意程序，它可能趁你重装组件时替换文件，从而拿到管理员权限。所以只从可信来源获取安装包，并核对校验值。
-- 组件只核对用户，不核对是哪个程序。同一用户名下的任何程序都能切换风扇模式，但改不了别的东西。
+- **No Apple Developer ID signature or notarization.** The app does not check whether the component has been modified before installing it. Malware already on the Mac could replace the file during a reinstall and gain administrator rights. Get installers only from a source you trust, and verify their checksums.
+- The component checks which user is calling, not which program. Any program running as that user can change the fan mode or switch Low Power Mode, but nothing else.
 
-计划中的改法见 [已知问题](docs/known-issues.md)。
+Planned improvements are listed in [Known issues](docs/known-issues.md).
 
-## 核对安装包
+## Verify a download
 
-每个版本都附有 `SHA256SUMS.txt`。把它和安装包放在同一个文件夹，运行：
+Every release includes `SHA256SUMS.txt`. Put it in the same folder as the installer and run:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 ```
 
-## 报告安全问题
+## Report a vulnerability
 
-请不要写在 issue 里，直接联系仓库所有者。
+Please contact the repository owner directly instead of opening an issue.

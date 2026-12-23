@@ -22,7 +22,7 @@ struct Heading: View {
     }
 }
 
-/// 胶囊分段选择，选中块会滑过去。
+/// Capsule segmented control with a sliding selection.
 struct Segments<T: Hashable>: View {
     let items: [T]
     let title: (T) -> String
@@ -57,7 +57,7 @@ struct Segments<T: Hashable>: View {
     }
 }
 
-/// 刻度仪表：一圈短刻度，亮到当前温度为止，长刻度是过热线。
+/// Dial gauge: a ring of short ticks lit up to the current temperature. The long tick marks the overheating threshold.
 struct TempGauge: View {
     let temp: Double?, hot: Double
     private let lo = 30.0, hi = 110.0, count = 61
@@ -103,7 +103,7 @@ struct TempGauge: View {
     }
 }
 
-/// 圆环小仪表，弹窗里用。
+/// Small ring gauge used in the menu bar panel.
 struct Ring: View {
     let value: Double, color: Color, figure: String, unit: String, name: String
     var body: some View {
@@ -118,7 +118,7 @@ struct Ring: View {
     }
 }
 
-/// 细条走势，最新的在右边。
+/// Thin bar trend, newest on the right.
 struct Bars: View {
     let data: [Double], range: ClosedRange<Double>
     var width: CGFloat = 3, gap: CGFloat = 1.5
@@ -158,7 +158,7 @@ struct AdviceStrip: View {
     }
 }
 
-/// 风扇模式和曲线选择，工具栏和弹窗共用。
+/// Fan mode and curve picker, shared by the toolbar and the panel.
 struct ModeSegments: View {
     @ObservedObject var m: Monitor
     var fill = false

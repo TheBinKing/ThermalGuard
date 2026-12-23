@@ -1,12 +1,12 @@
 #!/bin/bash
-# 编译守护进程、菜单栏程序和测试，产物在 build/
+# Builds the daemon, the app and the tests into build/
 set -euo pipefail
 cd "$(dirname "$0")"
 OUT=build; TMP=$OUT/tmp; APP="$OUT/ThermalGuard.app"
 mkdir -p "$TMP"
 FLAGS=(-O -swift-version 5 -target arm64-apple-macosx14.0)
-# 部分命令行工具里残留了一份重复的 module.modulemap，会让所有 Swift 编译失败。
-# 这里用覆盖层把旧的那份遮住，不改系统文件。
+# Some Command Line Tools installs keep a duplicate module.modulemap that breaks every Swift build.
+# Hide the old copy with an overlay instead of changing system files.
 D=/Library/Developer/CommandLineTools/usr/include/swift
 if [ -f $D/module.modulemap ] && [ -f $D/bridging.modulemap ]; then
   : > "$TMP/empty.modulemap"
@@ -33,4 +33,4 @@ cp Resources/helper.sh Resources/AppIcon.icns "$APP/Contents/Resources/"
 xattr -cr "$APP"
 codesign --force -s - "$APP/Contents/MacOS/thermalguardd"
 codesign --force -s - "$APP"
-echo "完成：$PWD/$APP"
+echo "Built: $PWD/$APP"

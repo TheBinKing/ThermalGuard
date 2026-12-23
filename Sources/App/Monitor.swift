@@ -19,7 +19,7 @@ struct Advice: Identifiable {
 
 @MainActor
 final class Monitor: ObservableObject {
-    // 界面看得见时 2 秒采一次，看不见时 5 秒一次，且不通知 SwiftUI，省掉无谓的重绘。
+    // Samples every 2 seconds while the interface is visible. When hidden, every 5 seconds without notifying SwiftUI, to avoid pointless redraws.
     private(set) var temp: Double?
     private(set) var reading: TempReading?
     private(set) var watts: Double?
@@ -29,18 +29,18 @@ final class Monitor: ObservableObject {
     private(set) var apps: [AppLoad] = []
     private(set) var events: [HeatEvent] = []
     private(set) var now = Date()
-    /// 最近几分钟的细读数，画小条图用。
+    /// Fine-grained readings from the last few minutes, for the small bar charts.
     struct Trail { var cpu: Double, gpu: Double, ssd: Double, battery: Double, watts: Double, rpm: Double }
     private(set) var trail: [Trail] = []
     private(set) var look: Look
-    private(set) var otherControls = false   // 风扇处于手动模式，但不是我们设的
+    private(set) var otherControls = false   // The fans are in manual mode, but not set by us
     private(set) var iFanRunning = false, installed = false, busy = false
     private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private(set) var message: String?
     let history: HistoryStore
     var onUpdate: (() -> Void)?
 
-    // 设置
+    // Settings
     private let store: UserDefaults
     private(set) var policies: [String: Policy] = [:]
     private(set) var hotLine: Double
@@ -56,13 +56,13 @@ final class Monitor: ObservableObject {
     private var timer: Timer?, generation = 0
     private var viewers = 0, appsAt = Date.distantPast, iFanAt = Date.distantPast
     private var sampler: (() -> Void)?
-    private var slowed: Set<String> = []          // 当前因为过热被临时降速的程序
+    private var slowed: Set<String> = []          // Apps currently throttled because of overheating
     private var culpritLoad: [String: Double] = [:]
     private var pushAfterInstall = false
-    var fakeApps = false   // 截图时用假的程序列表和读数
+    var fakeApps = false   // Use a demo app list and demo readings for snapshots
 
     init(demo: Bool = false) {
-        // 演示和自检用单独的一份设置，不碰用户的。
+        // Demos and self-tests use separate settings and never touch the user's.
         if demo { UserDefaults.standard.removePersistentDomain(forName: "local.thermalguard.demo") }
         store = demo ? UserDefaults(suiteName: "local.thermalguard.demo")! : .standard
         dataDir = demo ? nil : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ThermalGuard")
@@ -78,12 +78,12 @@ final class Monitor: ObservableObject {
            FanConfig(mode: .curve, preset: Preset.customID, curve: c).problem() == nil { custom = c }
         if let f = dataDir?.appendingPathComponent("events.json"), let d = try? Data(contentsOf: f), let e = try? JSONDecoder().decode([HeatEvent].self, from: d) {
             events = e
-            // 上次退出时还没结束的记录，结束时间已经无从知道，按开始时间收尾。
+            // An event still open from the last run has an unknown end time, so close it at its start time.
             for i in events.indices where events[i].end == nil { events[i].end = events[i].start }
         }
     }
 
-    // MARK: 采样
+    // MARK: Sampling
 
     var visible: Bool { viewers > 0 }
     func appear() { viewers += 1; if viewers == 1 { retime(); sampler?(); refreshApps() }; objectWillChange.send() }
@@ -123,12 +123,12 @@ final class Monitor: ObservableObject {
     private func apply(_ t: TempReading?, _ w: Double?, _ r: [Double], _ d: DaemonStatus?, _ gen: Int) {
         let time = Date(), dt = time.timeIntervalSince(lastTick)
         var t = t, w = w, r = r
-        if fakeApps {   // 截图时读数也用演示的，转速按曲线算，几处数字才对得上
+        if fakeApps {   // Snapshots use demo readings too, with fan speed taken from the curve, so all figures agree
             let v = 71 + 2 * sin(time.timeIntervalSince1970 / 9)
             t = TempReading(cpuHot: v, gpuHot: v - 7, battery: 31, ssd: 38); w = 34
             r = limits.map { $0.min + ($0.max - $0.min) * curvePercent(config.curve, at: smooth.smoothed ?? v) / 100 }
         }
-        if dt > 30 { smooth = Governor(); finishEvent(at: lastTick) }   // 睡眠醒来，旧状态作废
+        if dt > 30 { smooth = Governor(); finishEvent(at: lastTick) }   // After waking from sleep, the old state is no longer valid
         _ = smooth.step(temp: t?.hottest, dt: min(10, dt), config: FanConfig())
         lastTick = time; now = time
         temp = smooth.smoothed; reading = t; watts = w; rpm = r
@@ -140,21 +140,21 @@ final class Monitor: ObservableObject {
         if visible, time.timeIntervalSince(iFanAt) > 9 { iFanAt = time; iFanRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.better365.iFanOffline").isEmpty }
         if pushAfterInstall, daemon != nil { pushAfterInstall = false; send(draft) }
         tickCount += 1
-        // 统计程序占用：看着界面 4 秒一次，正在过热 10 秒一次，有降速规则 30 秒一次，其余不统计。
+        // App load is measured every 4 seconds while visible, every 10 while overheating, every 30 when a throttling policy exists, and otherwise not at all.
         let every = visible ? 4.0 : hot ? 10 : policies.isEmpty ? .infinity : 30
         if time.timeIntervalSince(appsAt) >= every - 0.6 { refreshApps() }
         publish(); onUpdate?()
     }
 
     var meanRPM: Double { rpm.isEmpty ? 0 : rpm.reduce(0, +) / Double(rpm.count) }
-    /// 实际转速换算成百分比：0% = 最低转速，100% = 最高；停转时返回 nil。
+    /// Converts actual fan speed to a percentage: 0% = minimum speed, 100% = maximum. Returns nil when stopped.
     var fanPct: Double? {
         guard let l = limits.first, l.max > l.min, meanRPM > 100 else { return nil }
         return max(0, min(100, (meanRPM - l.min) / (l.max - l.min) * 100))
     }
     func rpmAt(_ pct: Double) -> Double { limits.first.map { $0.min + ($0.max - $0.min) * pct / 100 } ?? 0 }
 
-    // MARK: 过热记录
+    // MARK: Overheating log
 
     var hot: Bool { events.last?.end == nil && !events.isEmpty }
     private func track(_ s: Double, _ t: TempReading) {
@@ -188,7 +188,7 @@ final class Monitor: ObservableObject {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "hot", content: c, trigger: nil))
     }
 
-    // MARK: 发热程序
+    // MARK: Apps
 
     func refreshApps() {
         appsAt = Date(); let fake = fakeApps
@@ -223,7 +223,7 @@ final class Monitor: ObservableObject {
     }
     func isSlowed(_ id: String) -> Bool { policies[id] == .always || slowed.contains(id) }
 
-    // MARK: 风扇
+    // MARK: Fans
 
     var config: FanConfig { daemon?.config ?? draft }
     func setMode(_ m: FanMode) { change { $0.mode = m } }
@@ -252,10 +252,10 @@ final class Monitor: ObservableObject {
             Task { @MainActor in if gen == self.generation { self.daemon = s; self.publish(); self.onUpdate?() } }
         }
     }
-    /// 界面版本比控制组件新，要重新安装一次才能用上新功能。
+    /// The app is newer than the fan control component, which must be reinstalled before new features work.
     var outdated: Bool { installed && !busy && daemon == nil ? tickCount > 5 : (daemon.map { $0.version < DaemonStatus.current } ?? false) }
 
-    // MARK: 建议
+    // MARK: Advice
 
     var advice: [Advice] {
         var out: [Advice] = []
@@ -286,7 +286,7 @@ final class Monitor: ObservableObject {
         }
     }
 
-    // MARK: 设置
+    // MARK: Settings
 
     func setHotLine(_ v: Double) { hotLine = v; store.set(v, forKey: "hotLine"); objectWillChange.send() }
     func setLook(_ l: Look) { look = l; store.set(l.rawValue, forKey: "look"); NSApp.appearance = l.appearance; objectWillChange.send() }
@@ -304,7 +304,7 @@ final class Monitor: ObservableObject {
     func clearHistory() { history.clear(); events = []; saveEvents(); objectWillChange.send() }
     func say(_ s: String?) { message = s; objectWillChange.send() }
 
-    /// 退出前：存下最后一分钟，把降过速的程序都恢复。
+    /// Before quitting: save the last minute and restore every throttled app.
     func shutdown() {
         history.flush()
         let back = apps.filter { isSlowed($0.id) }.flatMap(\.pids)
@@ -312,7 +312,7 @@ final class Monitor: ObservableObject {
         worker.sync { Processes.throttle(back, false) }
     }
 
-    /// 弹出系统的管理员密码框，密码只交给 macOS，本程序看不到。
+    /// Shows the macOS administrator password prompt. The password goes only to macOS; this app never sees it.
     func helper(_ action: String) {
         guard let script = Bundle.main.path(forResource: "helper", ofType: "sh") else { say("程序包不完整"); return }
         busy = true; message = nil; objectWillChange.send()
@@ -331,14 +331,14 @@ final class Monitor: ObservableObject {
             }
             Task { @MainActor in
                 self.busy = false; self.tickCount = 0
-                if ok, action == "install", fresh { self.pushAfterInstall = true }   // 首次安装，直接用上界面里选好的模式
+                if ok, action == "install", fresh { self.pushAfterInstall = true }   // On first install, apply the mode already chosen in the app
                 if !ok { self.message = text.contains("-128") ? "已取消" : "操作失败：\(text.trimmingCharacters(in: .whitespacesAndNewlines))" }
                 self.objectWillChange.send()
             }
         }
     }
 
-    // MARK: 截图演示
+    // MARK: Snapshot demo
 
     func seedDemo() {
         var s: [Sample] = [], r = SystemRandomNumberGenerator()

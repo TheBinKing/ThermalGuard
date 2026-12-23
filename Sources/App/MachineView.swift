@@ -1,7 +1,7 @@
 import QuartzCore
 import SwiftUI
 
-/// 掀开底盖看到的样子：两侧风扇、中间芯片和热管、下面电池。芯片越热，光晕越大越红；风扇按真实转速快慢转。
+/// The view with the bottom cover removed: fans on both sides, chip and heat pipes in the middle, batteries below. The glow grows and reddens with chip temperature, and the fans turn in step with their real speed.
 struct MachineView: View {
     @ObservedObject var m: Monitor
     private let unit = CGSize(width: 356, height: 236)
@@ -50,11 +50,11 @@ struct MachineView: View {
 private func rr(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path { Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r, style: .continuous) }
 private func gray(_ v: Double, _ a: Double = 1) -> Color { Color(red: v * 0.96, green: v * 0.98, blue: v * 1.06).opacity(a) }
 
-/// 外壳、主板、电池：不随读数变化，只画一次。
+/// Case, logic board and batteries: independent of readings, so drawn only once.
 private struct Chassis: View, Equatable {
     let k: CGFloat
     var body: some View {
-        // 投影直接画进图里：用 .shadow 的话，风扇每转一帧系统都要重算一遍。
+        // Shadows are drawn into the image. With .shadow, the system would recompute them on every fan frame.
         Canvas { c, _ in
             c.scaleBy(x: k, y: k); c.translateBy(x: 30, y: 30)
             c.drawLayer { l in l.addFilter(.shadow(color: .black.opacity(0.4), radius: 13, y: 8)); l.fill(rr(0, 0, 356, 236, 17), with: .color(.black)) }
@@ -63,38 +63,38 @@ private struct Chassis: View, Equatable {
     }
 
     private func draw(_ c: inout GraphicsContext) {
-        // 铝合金外壳：外框亮边，内腔压暗
+        // Aluminum case: bright outer edge, darker interior
         c.fill(rr(0, 0, 356, 236, 17), with: .linearGradient(.init(colors: [gray(0.50), gray(0.27), gray(0.36)]), startPoint: .zero, endPoint: .init(x: 60, y: 236)))
         c.stroke(rr(0.5, 0.5, 355, 235, 16.5), with: .linearGradient(.init(colors: [.white.opacity(0.55), .white.opacity(0.08)]), startPoint: .zero, endPoint: .init(x: 0, y: 236)), lineWidth: 1)
         let inside = rr(6, 6, 344, 224, 12)
         c.fill(inside, with: .linearGradient(.init(colors: [gray(0.085), gray(0.125)]), startPoint: .zero, endPoint: .init(x: 0, y: 236)))
         c.stroke(inside, with: .linearGradient(.init(colors: [.black.opacity(0.8), .white.opacity(0.14)]), startPoint: .zero, endPoint: .init(x: 0, y: 236)), lineWidth: 1)
-        // 出风散热片
+        // Exhaust fins
         for x0 in [CGFloat(22), 234] { for i in 0..<34 { c.fill(rr(x0 + CGFloat(i) * 3, 9.5, 1.4, 8, 0.6), with: .color(gray(0.42, 0.7))) } }
-        // 主板和上面的小元件
+        // Logic board and small components
         let board = rr(118, 24, 120, 90, 5)
         c.fill(board, with: .linearGradient(.init(colors: [Color(red: 0.09, green: 0.13, blue: 0.14), Color(red: 0.06, green: 0.09, blue: 0.10)]), startPoint: .init(x: 118, y: 24), endPoint: .init(x: 238, y: 114)))
         c.stroke(board, with: .color(.white.opacity(0.10)), lineWidth: 0.7)
         for (x, y, w, h) in [(123, 30, 14, 9), (123, 43, 9, 9), (136, 44, 6, 7), (123, 56, 15, 6), (123, 66, 7, 12), (134, 66, 7, 5), (134, 75, 9, 4), (219, 30, 13, 8), (214, 43, 8, 8), (226, 43, 7, 11), (214, 56, 9, 5), (227, 59, 6, 6), (214, 66, 18, 5), (123, 84, 12, 8), (139, 86, 8, 5), (123, 97, 20, 5), (148, 100, 14, 7), (168, 102, 22, 5), (194, 100, 9, 7)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
             c.fill(rr(x, y, w, h, 1), with: .color(gray(0.24))); c.stroke(rr(x, y, w, h, 1), with: .color(.white.opacity(0.10)), lineWidth: 0.4)
         }
-        // 硬盘颗粒
+        // SSD chips
         c.fill(rr(216, 84, 28, 27, 2.5), with: .linearGradient(.init(colors: [gray(0.22), gray(0.14)]), startPoint: .init(x: 216, y: 84), endPoint: .init(x: 244, y: 111)))
         c.stroke(rr(216, 84, 28, 27, 2.5), with: .color(.white.opacity(0.16)), lineWidth: 0.6)
-        // 风扇蜗壳
+        // Fan housings
         for x in [CGFloat(64), 292] {
             let r = CGRect(x: x - 50, y: 16, width: 100, height: 100)
             c.fill(Path(ellipseIn: r), with: .radialGradient(.init(colors: [gray(0.05), gray(0.17)]), center: .init(x: x, y: 66), startRadius: 20, endRadius: 50))
             c.stroke(Path(ellipseIn: r), with: .linearGradient(.init(colors: [.white.opacity(0.22), .white.opacity(0.03)]), startPoint: .init(x: x, y: 16), endPoint: .init(x: x, y: 116)), lineWidth: 0.8)
         }
-        // 电池
+        // Batteries
         for r in [CGRect(x: 14, y: 136, width: 92, height: 88), CGRect(x: 250, y: 136, width: 92, height: 88), CGRect(x: 114, y: 136, width: 128, height: 24)] {
             let p = Path(roundedRect: r, cornerRadius: 6, style: .continuous)
             c.fill(p, with: .linearGradient(.init(colors: [gray(0.21), gray(0.145)]), startPoint: r.origin, endPoint: .init(x: r.minX, y: r.maxY)))
             c.stroke(p, with: .linearGradient(.init(colors: [.white.opacity(0.2), .white.opacity(0.03)]), startPoint: r.origin, endPoint: .init(x: r.minX, y: r.maxY)), lineWidth: 0.8)
         }
         c.stroke(Path { $0.move(to: .init(x: 296, y: 142)); $0.addLine(to: .init(x: 296, y: 218)) }, with: .color(.black.opacity(0.5)), lineWidth: 1)
-        // 触控板
+        // Trackpad
         let pad = rr(114, 168, 128, 56, 6)
         c.fill(pad, with: .color(gray(0.11))); c.stroke(pad, with: .color(.white.opacity(0.09)), lineWidth: 0.8)
     }
@@ -114,20 +114,20 @@ private struct SpeedRing: View, Equatable {
     }
 }
 
-/// 芯片、热管和光晕：温度变了才重画。
+/// Chip, heat pipes and glow: redrawn only when the temperature changes.
 private struct HeatLayer: View, Equatable {
     let k: CGFloat, temp: Int
     var body: some View { Canvas { c, _ in c.scaleBy(x: k, y: k); draw(&c, Double(temp)) } }
 
     private func draw(_ c: inout GraphicsContext, _ t: Double) {
         let hot = Ink.temp(t), k = max(0, min(1, (t - 42) / 55))
-        // 光晕：只在内腔里扩散
+        // Glow, kept inside the case
         c.drawLayer { l in
             l.clip(to: rr(6, 6, 344, 224, 12)); l.blendMode = .plusLighter
             let r = 60 + 90 * k
             l.fill(Path(ellipseIn: .init(x: 178 - r, y: 67 - r * 0.8, width: r * 2, height: r * 1.6)), with: .radialGradient(.init(colors: [hot.opacity(0.18 + 0.34 * k), hot.opacity(0.10 * k), .clear]), center: .init(x: 178, y: 67), startRadius: 0, endRadius: r))
         }
-        // 两根铜热管，靠近芯片的一段被烤热
+        // Two copper heat pipes, warmer near the chip
         for side in [CGFloat(-1), 1] {
             for (dy, w) in [(CGFloat(0), CGFloat(7)), (10, 5)] {
                 var p = Path(); p.move(to: .init(x: 178 + side * 14, y: 56 + dy))
@@ -140,7 +140,7 @@ private struct HeatLayer: View, Equatable {
                 c.stroke(p.offsetBy(dx: 0, dy: -w * 0.22), with: .color(.white.opacity(0.28)), style: .init(lineWidth: w * 0.16, lineCap: .round))
             }
         }
-        // 芯片：金属盖 + 发热的核心
+        // Chip: metal lid and heated core
         c.drawLayer { l in l.addFilter(.blur(radius: 7)); l.fill(rr(151, 40, 54, 54, 9), with: .color(hot.opacity(0.35 + 0.5 * k))) }
         c.fill(rr(152, 41, 52, 52, 7), with: .linearGradient(.init(colors: [gray(0.40), gray(0.20)]), startPoint: .init(x: 152, y: 41), endPoint: .init(x: 204, y: 93)))
         c.stroke(rr(152, 41, 52, 52, 7), with: .color(.white.opacity(0.3)), lineWidth: 0.7)
@@ -149,7 +149,7 @@ private struct HeatLayer: View, Equatable {
     }
 }
 
-/// 用 Core Animation 转，动画由系统合成，程序自己几乎不耗 CPU；限制在每秒 30 帧以内。
+/// Rotated by Core Animation, so the system compositor does the work and the app uses almost no CPU. Capped at 30 frames per second.
 struct FanView: NSViewRepresentable {
     var rpm: Double, max: Double
     func makeNSView(context: Context) -> FanLayerView { FanLayerView() }
@@ -157,7 +157,7 @@ struct FanView: NSViewRepresentable {
 }
 
 final class FanLayerView: NSView {
-    // 叶片和轴心预先画成两张图，转动时系统只需旋转图片，不用每帧重算遮罩和渐变。
+    // Blades and hub are rendered to two images in advance. The system only rotates them, with no masks or gradients to recompute per frame.
     private let spinner = CALayer(), hub = CALayer()
     private var speed = 0.0, drawn = CGSize.zero
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layer?.addSublayer(spinner); layer?.addSublayer(hub) }
@@ -185,7 +185,7 @@ final class FanLayerView: NSView {
             func pt(_ rr: CGFloat, _ d: CGFloat) -> CGPoint { CGPoint(x: r + cos(a + d) * r * rr, y: r + sin(a + d) * r * rr) }
             c.move(to: pt(0.36, 0)); c.addQuadCurve(to: pt(0.97, 0.40), control: pt(0.70, 0.05))
             c.addLine(to: pt(0.97, 0.47)); c.addQuadCurve(to: pt(0.36, 0.10), control: pt(0.68, 0.17)); c.closePath()
-            // 明暗沿圆周起伏四次，像金属反光，转起来能看出速度
+            // Four light-dark cycles around the ring mimic metal reflections and make the speed visible
             c.setFillColor(gray(0.56 + 0.21 * cos(4 * a) + 0.04 * cos(a))); c.fillPath()
         }
     }
@@ -198,8 +198,8 @@ final class FanLayerView: NSView {
         c.restoreGState()
         c.setStrokeColor(CGColor(gray: 1, alpha: 0.18)); c.setLineWidth(max(1, r * 0.015)); c.strokeEllipse(in: box)
     }
-    // 转动的画面会让系统显示进程多占近一成 CPU，所以只在窗口处于前台时转；
-    // 切到别的程序、开着低功耗或“减少动态效果”时停在当前角度，转速数字照常更新。
+    // Animation costs the window server nearly 10% of a core, so the fans turn only while the window is in front.
+    // In the background, in Low Power Mode or with Reduce Motion on, they stop at the current angle while the RPM figures keep updating.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let c = NotificationCenter.default; c.removeObserver(self)
@@ -215,7 +215,7 @@ final class FanLayerView: NSView {
         let angle = (spinner.presentation() ?? spinner).value(forKeyPath: "transform.rotation.z") as? Double ?? 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
         spinner.removeAnimation(forKey: "spin")
-        spinner.setValue(angle, forKeyPath: "transform.rotation.z")   // 从当前角度接着转或停住，不跳
+        spinner.setValue(angle, forKeyPath: "transform.rotation.z")   // Continue or stop from the current angle, without a jump
         if go {
             let a = CABasicAnimation(keyPath: "transform.rotation.z")
             a.fromValue = angle; a.toValue = angle - 2 * Double.pi; a.duration = 1 / speed; a.repeatCount = .infinity
